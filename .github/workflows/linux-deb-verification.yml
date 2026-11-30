@@ -1,0 +1,93 @@
+name: Linux deb verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.100.1
+          components: clippy, rustfmt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.16.0'
+          package-manager-cache: false
+
+      - name: Install Linux build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev
+          pkg-config --modversion webkit2gtk-4.1 gtk+-3.0
+
+      - name: Run locked Rust checks
+        run: |
+          rustup show
+          rustc --version
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+
+      - name: Build unsigned x86_64 Debian package
+        working-directory: apps/runtime/src-tauri
+        run: >-
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --no-sign --bundles deb
+          --target x86_64-unknown-linux-gnu -- --locked
+
+      - name: Verify package metadata, installation, and removal
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb)
+          if [[ ${#packages[@]} -ne 1 ]]; then
+            echo "Expected exactly one Debian package; found ${#packages[@]}" >&2
+            exit 1
+          fi
+          deb=${packages[0]}
+          name=$(dpkg-deb -f "$deb" Package)
+          test "$name" = "nexora-runtime"
+          test -n "$name"
+          test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          depends=$(dpkg-deb -f "$deb" Depends)
+          case "$depends" in
+            *libwebkit2gtk-4.1-0*) ;;
+            *) echo 'Missing system WebKitGTK dependency' >&2; exit 1 ;;
+          esac
+
+          {
+            echo '### Unsigned Linux x86_64 package'
+            echo '```text'
+            dpkg-deb -f "$deb"
+            sha256sum "$deb"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          sudo apt-get install -y --no-install-recommends "./$deb"
+          test "$(dpkg-query -W -f='${Status}' "$name")" = 'install ok installed'
+          test -x /usr/bin/nexora-runtime
+          libraries=$(ldd /usr/bin/nexora-runtime)
+          printf '%s\n' "$libraries"
+          if [[ "$libraries" == *'not found'* || "$libraries" != *'libwebkit2gtk-4.1.so'* ]]; then
+            echo 'Missing shared libraries or system WebKitGTK linkage' >&2
+            exit 1
+          fi
+          sudo apt-get remove -y "$name"
+          test ! -e /usr/bin/nexora-runtime
+          echo 'Package install, linkage, and removal passed. No desktop smoke was run.' >> "$GITHUB_STEP_SUMMARY"

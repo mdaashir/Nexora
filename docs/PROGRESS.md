@@ -30,4 +30,15 @@ Branch: `test/windows-ipc-authorization`. Two Windows integration tests exercise
 - `cargo tree -p nexora-runtime --locked -e features,no-dev -i tauri` confirmed neither `test` nor `dynamic-acl` is enabled in the production dependency graph.
 - Rebuilt the unsigned x64 NSIS installer; SHA-256 `3071C641261CA5FF211917E24A7CF30FF101A3B5D60BB8229951F8C1E3094A8B`. The initial smoke installed, launched, and uninstalled the package, but did not observe fixture rendering. Follow-up requests received empty HTTP responses from both the fixture and Python's standard HTTP server on the same loopback port. Root cause not established. PR #1 remains the evidence for real WebView2 navigation and bridge indicators.
 
-Next: reproduce the WebView2 smoke with a responsive fixture before claiming fresh browser-level evidence. The native ACL regression does not independently verify WebView2 source attribution or isolation. Linux and Android proofs and license approval remain pending.
+The native ACL regression does not independently verify WebView2 source attribution or isolation.
+
+## 2026-11-30 — Windows WebView2 smoke repeat
+
+Branch: `test/windows-webview2-smoke`, based on `ec84179` (merged [PR #2](https://github.com/mdaashir/Nexora/pull/2)). No runtime or fixture code changed.
+
+- Found two leftover fixture processes simultaneously listening on both loopback ports. After stopping only those processes, the unchanged fixture under Python 3.12.16 returned the expected home, next and frame pages, a `302` to the alternate origin, and a `200` from that origin. This resolved the failure on this host. The README now documents the HTTP readiness check and listener diagnosis. Both ports were released after the smoke.
+- `cargo test --workspace --locked` passed all six tests. The pinned Tauri CLI 2.13.0 rebuilt the unsigned x64 NSIS installer. SHA-256: `345807E698CFA932244912A36EE72636ED17B4DD49CEF233AC40BAAD68865991`.
+- Fresh per-user install and Windows UI Automation confirmed fixture rendering with no Nexora service, same-origin navigation and return, and no page replacement after the cross-origin link or redirect. Both cross-origin destinations still received GETs. The main page and subframe reported no default invoke transport.
+- The first popup assertion counted a second top-level UI Automation element. A clean repeat found the same two handles before and after clicking: the Tauri app window and Tao's `Thread Event Target` helper. No new window or popup destination request appeared. Both temporary installations were removed successfully.
+
+Next: propose the Linux native runtime feasibility proof after review and merge. Actual WebView2 frame-to-native IPC source attribution, Android feasibility, and license approval remain open; do not claim full P0 or public distribution readiness.

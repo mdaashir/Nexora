@@ -15,11 +15,17 @@ cargo test --workspace --locked
 python tests/fixtures/runtime-site/server.py
 ```
 
-With the fixture server still running, use a second terminal:
+With the fixture server still running, use a second terminal to check that it serves the expected page before launching the app:
 
 ```powershell
+$fixture = Invoke-WebRequest 'http://127.0.0.1:8765/' -TimeoutSec 5 -ErrorAction Stop
+if ($fixture.StatusCode -ne 200 -or $fixture.Content -notmatch 'Nexora fixture: home') {
+    throw 'Runtime fixture is not ready'
+}
 cargo run -p nexora-runtime --locked
 ```
+
+If the request ends early or returns the wrong content, inspect the listeners with `netstat -ano -p tcp | Select-String ':876[56].*LISTENING'`. Both ports should belong to the same fixture process. If a previous run left a duplicate, confirm its command line and stop only that leftover fixture before retrying. After the smoke test, stop the fixture with Ctrl+C in its terminal.
 
 To build the unsigned per-user NSIS installer with the pinned Tauri CLI:
 

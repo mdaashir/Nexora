@@ -2,9 +2,7 @@
 
 ## 2026-11-30 — Windows x64 P0 proof
 
-Branch: `feature/windows-runtime-proof`, based on the author-approved `AGENTS.md` baseline (`9523312`) on `main`. The Windows proof is for draft review while the IPC authorization gate remains open.
-
-Workflow confirmed by the author: on future feature tasks, start from an updated `main` on a focused branch, commit task-owned changes in small logical steps, then push and open a PR after relevant checks. Use a draft when a required gate remains open, and leave merging to the author. The initial `main` push was a one-time bootstrap, not an exception for future feature work.
+The Windows proof was merged in [PR #1](https://github.com/mdaashir/Nexora/pull/1). Follow [AGENTS.md](../AGENTS.md) for subsequent work: normal PRs, open gates disclosed, and merges performed by the author.
 
 Implemented: the initial P0 specifications, a typed and versioned Rust fixture manifest, an external Tauri v2 WebView2 window without app commands, plugins, or capabilities, and a local site for reproducible link, redirect, popup, and bridge checks.
 
@@ -24,4 +22,12 @@ Implemented: the initial P0 specifications, a typed and versioned Rust fixture m
 
 Environment: Windows x64 26H1 build `28020.3562`, WebView2 `159.0.4402.13`, Rust `1.100.1`. This is development evidence only. No other Windows versions or architectures, native IPC denial matrix, signing, or other platforms were verified. pnpm and PostgreSQL checks do not apply yet because there is no frontend or database workspace.
 
-Next: finish the Windows IPC authorization gate before extending the proof to Linux and Android. Confirm whether the first PR should include the repository's initial baseline and obtain an author-approved license before distribution.
+## 2026-11-30 — Windows IPC authorization regression
+
+Branch: `test/windows-ipc-authorization`. Two Windows integration tests exercise the pinned Tauri native command authorization path via `MockRuntime`, using `core:app:allow-name` as a read-only positive control. The trusted local origin and label together allow the command. Remote origin, the fixture's frame URL, and a mismatched label are denied; the shipped context also denies the command. The frame case checks the supplied source URL, not actual frame-to-host dispatch in WebView2.
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed (six tests).
+- `cargo tree -p nexora-runtime --locked -e features,no-dev -i tauri` confirmed neither `test` nor `dynamic-acl` is enabled in the production dependency graph.
+- Rebuilt the unsigned x64 NSIS installer; SHA-256 `3071C641261CA5FF211917E24A7CF30FF101A3B5D60BB8229951F8C1E3094A8B`. The initial smoke installed, launched, and uninstalled the package, but did not observe fixture rendering. Follow-up requests received empty HTTP responses from both the fixture and Python's standard HTTP server on the same loopback port. Root cause not established. PR #1 remains the evidence for real WebView2 navigation and bridge indicators.
+
+Next: reproduce the WebView2 smoke with a responsive fixture before claiming fresh browser-level evidence. The native ACL regression does not independently verify WebView2 source attribution or isolation. Linux and Android proofs and license approval remain pending.

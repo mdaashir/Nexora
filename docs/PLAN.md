@@ -13,3 +13,9 @@ This increment is not all of P0. Next, complete any outstanding Windows verifica
 
 See [features](FEATURES.md), [architecture](ARCHITECTURE.md), [runtime](RUNTIME.md), and [security](SECURITY.md).
 Use a pinned Tauri CLI and the `x86_64-pc-windows-msvc` target. No separate frontend build is needed for this proof.
+
+## P0 second desktop increment: Linux x86_64 runtime proof
+
+Reuse the typed fixture and external WebView host on Linux with system WebKitGTK. Keep Windows package identity and behavior unchanged. Use Linux-specific bundle settings for an unsigned `.deb`; AppImage, broad distro compatibility, and distribution remain out of scope.
+
+Build with the pinned CLI and locked Cargo graph, record package metadata and SHA-256, then exercise install, rendering, navigation, popup and bridge indicators wherever the test environment supports them. Record each result and the desktop environment separately. Leave the original Debian environment unchanged.

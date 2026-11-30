@@ -419,10 +419,11 @@ for agents to push there. Preserve unrelated changes and other agents' work.
    Fix findings and CI failures; verify with `gh pr checks` when available. Report
    every unrun check, blocker and risk. Do not claim a PR is fully verified when
    required checks have not run.
-5. **Raise the PR to main:** push the feature branch and use
-   `gh pr create --base main` (or provide the compare link if credentials or tools
-   are unavailable). Describe what changed, why, tests run, platform/security
-   impact, and reviewer checks. No tool-attribution footer.
+5. **Raise a normal PR to main:** push the feature branch and use
+   `gh pr create --base main` without `--draft` (or provide the compare link if
+   credentials or tools are unavailable). Describe what changed, why, tests run,
+   platform/security impact, reviewer checks, and any open gates. No
+   tool-attribution footer.
 6. **Stop and wait for the author to merge.** Do not merge or begin the next
    sequential feature without confirmation. Then repeat from updated `main`.
    Multiple agents may work in separate branches/worktrees only when the author

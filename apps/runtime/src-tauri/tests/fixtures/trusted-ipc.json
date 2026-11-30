@@ -1,0 +1,7 @@
+{
+  "identifier": "trusted-ipc-control",
+  "description": "Test-only positive control for the Windows native IPC authorization checks",
+  "local": true,
+  "webviews": ["trusted-controls"],
+  "permissions": ["core:app:allow-name"]
+}

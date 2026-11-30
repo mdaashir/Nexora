@@ -55,4 +55,10 @@ Branch: `feature/linux-runtime-proof`, based on `4273487` (merged PR #3). The sh
 | Linux install and desktop smoke | Not run: no package available. No claim about WebKitGTK rendering, navigation, or native IPC behavior. |
 | Environment cleanup | Removed the disposable distro and its temporary storage. The original Debian and `kiri` distros remained registered and stopped. No prerequisites were installed in either. |
 
-Next: use a Linux x86_64 runner with Rust and WebKitGTK prerequisites already provisioned. Run the locked checks, build and inspect the `.deb`, then install and exercise it in a named graphical environment before marking Linux verified. Android feasibility and license approval also remain pending.
+## Ubuntu Linux package workflow — first run and fix
+
+After PR #5 merged, workflow run [46483633375](https://github.com/mdaashir/Nexora/actions/runs/46483633375) ran on GitHub-hosted Ubuntu 24.04 x86_64. Prerequisite installation, `cargo fmt`, locked Clippy, and all six locked tests passed. Tauri built an unsigned 2.72 MiB package, `Nexora Linux Proof_0.1.0_amd64.deb`, and downloaded and hash-validated its GStreamer asset.
+
+The package-verification step failed before installation: its assumptions that `Package` equals the Cargo crate name and that Debian `Depends` always includes WebKitGTK were wrong. Upstream Tauri derives the Debian package name from product name. The fix inspects the actual `.deb` name, architecture, and executable path before install, then checks the installed executable's linkage and removal. The first run produced no verified package checksum or installation evidence. Rerun this workflow after the fix is merged. It does not test graphical rendering or general desktop compatibility.
+
+Next: run the corrected Ubuntu package workflow, then plan a separate graphical WebKitGTK smoke. Android feasibility and license approval remain pending.

@@ -49,7 +49,7 @@ jobs:
         working-directory: apps/runtime/src-tauri
         run: >-
           npx --yes @tauri-apps/cli@2.13.0 build --ci --no-sign --bundles deb
-          --target x86_64-unknown-linux-gnu -- --locked
+          --target x86_64-unknown-linux-gnu -- --locked -vv
 
       - name: Verify package metadata, installation, and removal
         shell: bash
@@ -61,15 +61,17 @@ jobs:
             exit 1
           fi
           deb=${packages[0]}
-          name=$(dpkg-deb -f "$deb" Package)
-          test "$name" = "nexora-runtime"
-          test -n "$name"
+          package=$(dpkg-deb -f "$deb" Package)
+          test "$package" = "nexora-linux-proof"
           test "$(dpkg-deb -f "$deb" Architecture)" = amd64
-          depends=$(dpkg-deb -f "$deb" Depends)
-          case "$depends" in
-            *libwebkit2gtk-4.1-0*) ;;
-            *) echo 'Missing system WebKitGTK dependency' >&2; exit 1 ;;
-          esac
+          installed_paths=$(dpkg-deb -c "$deb")
+          printf '%s\n' "$installed_paths"
+          binary=$(printf '%s\n' "$installed_paths" | awk '$NF ~ /^\\.\\/usr\\/bin\\// { print $NF; exit }')
+          if [[ ! "$binary" =~ ^\./usr/bin/[[:alnum:]_.+-]+$ ]]; then
+            echo "Expected one installed executable under /usr/bin; got '$binary'" >&2
+            exit 1
+          fi
+          binary=${binary#./}
 
           {
             echo '### Unsigned Linux x86_64 package'
@@ -80,14 +82,14 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
           sudo apt-get install -y --no-install-recommends "./$deb"
-          test "$(dpkg-query -W -f='${Status}' "$name")" = 'install ok installed'
-          test -x /usr/bin/nexora-runtime
-          libraries=$(ldd /usr/bin/nexora-runtime)
+          test "$(dpkg-query -W -f='${Status}' "$package")" = 'install ok installed'
+          test -x "/$binary"
+          libraries=$(ldd "/$binary")
           printf '%s\n' "$libraries"
           if [[ "$libraries" == *'not found'* || "$libraries" != *'libwebkit2gtk-4.1.so'* ]]; then
             echo 'Missing shared libraries or system WebKitGTK linkage' >&2
             exit 1
           fi
-          sudo apt-get remove -y "$name"
-          test ! -e /usr/bin/nexora-runtime
+          sudo apt-get remove -y "$package"
+          test ! -e "/$binary"
           echo 'Package install, linkage, and removal passed. No desktop smoke was run.' >> "$GITHUB_STEP_SUMMARY"

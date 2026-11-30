@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Nexora fixture: home</title>
+<h1>Nexora fixture: home</h1>
+<ul>
+  <li><a href="/next">Same-origin page</a></li>
+  <li><a href="http://127.0.0.1:8766/blocked-link">Cross-origin page</a></li>
+  <li><a href="/redirect">Cross-origin redirect</a></li>
+  <li><a href="/next?popup=1" target="_blank" rel="noopener">Popup (same origin)</a></li>
+</ul>
+<p id="bridge">Checking bridge…</p>
+<script>
+  const transport = typeof globalThis.__TAURI_INTERNALS__?.postMessage === 'function';
+  document.getElementById('bridge').textContent =
+    `Global Tauri API: ${typeof globalThis.__TAURI}; default invoke transport: ${transport ? 'present' : 'absent'}`;
+</script>
+<iframe src="/frame" title="Subframe bridge check"></iframe>
+</html>

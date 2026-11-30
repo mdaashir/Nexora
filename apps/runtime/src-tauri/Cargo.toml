@@ -1,0 +1,15 @@
+[package]
+name = "nexora-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+nexora-domain = { path = "../../../crates/domain" }
+
+[target.'cfg(windows)'.dependencies]
+tauri = { version = "=2.13.0", default-features = false, features = ["wry", "custom-protocol"] }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-build = { version = "=2.8.0", features = [] }

@@ -1,0 +1,7 @@
+# Prompt and decision history
+
+## 2026-11-30 — Windows P0 proof
+
+- The author requested an architecture pass on `AGENTS.md`, followed by planning and implementation.
+- The author approved starting with a Windows x64 standalone runtime for a controlled site. The hosted service and other platforms are outside this increment.
+- A target is considered verified only for the measured OS, architecture and package format after native build, install, launch, navigation and isolation checks. A package build alone is not verification.

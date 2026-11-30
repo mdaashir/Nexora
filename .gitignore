@@ -1,0 +1,3 @@
+/target/
+/apps/runtime/src-tauri/gen/
+__pycache__/

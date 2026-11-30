@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Nexora fixture: frame</title>
+<p id="bridge">Checking subframe…</p>
+<script>
+  const transport = typeof globalThis.__TAURI_INTERNALS__?.postMessage === 'function';
+  document.getElementById('bridge').textContent = `Subframe invoke transport: ${transport ? 'present' : 'absent'}`;
+</script>
+</html>

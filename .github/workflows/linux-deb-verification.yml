@@ -66,12 +66,11 @@ jobs:
           test "$(dpkg-deb -f "$deb" Architecture)" = amd64
           installed_paths=$(dpkg-deb -c "$deb")
           printf '%s\n' "$installed_paths"
-          binary=$(printf '%s\n' "$installed_paths" | awk '$NF ~ /^\\.\\/usr\\/bin\\// { print $NF; exit }')
-          if [[ ! "$binary" =~ ^\./usr/bin/[[:alnum:]_.+-]+$ ]]; then
-            echo "Expected one installed executable under /usr/bin; got '$binary'" >&2
+          binary=$(printf '%s\n' "$installed_paths" | awk '$NF == "usr/bin/nexora-runtime" { print $NF; exit }')
+          if [[ "$binary" != 'usr/bin/nexora-runtime' ]]; then
+            echo 'Expected the runtime at usr/bin/nexora-runtime' >&2
             exit 1
           fi
-          binary=${binary#./}
 
           {
             echo '### Unsigned Linux x86_64 package'

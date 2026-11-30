@@ -14,5 +14,11 @@ tauri = { version = "=2.13.0", default-features = false, features = ["wry", "cus
 [target.'cfg(windows)'.build-dependencies]
 tauri-build = { version = "=2.8.0", features = [] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri = { version = "=2.13.0", default-features = false, features = ["wry", "custom-protocol", "x11"] }
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
+tauri-build = "=2.8.0"
+
 [target.'cfg(windows)'.dev-dependencies]
 tauri = { version = "=2.13.0", default-features = false, features = ["test", "dynamic-acl"] }

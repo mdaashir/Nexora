@@ -1,0 +1,9 @@
+{
+  "productName": "Nexora Linux Proof",
+  "identifier": "dev.nexora.linuxproof",
+  "bundle": {
+    "targets": ["deb"],
+    "icon": ["icons/32x32.png"],
+    "shortDescription": "Nexora Linux runtime feasibility proof"
+  }
+}

@@ -41,4 +41,18 @@ Branch: `test/windows-webview2-smoke`, based on `ec84179` (merged [PR #2](https:
 - Fresh per-user install and Windows UI Automation confirmed fixture rendering with no Nexora service, same-origin navigation and return, and no page replacement after the cross-origin link or redirect. Both cross-origin destinations still received GETs. The main page and subframe reported no default invoke transport.
 - The first popup assertion counted a second top-level UI Automation element. A clean repeat found the same two handles before and after clicking: the Tauri app window and Tao's `Thread Event Target` helper. No new window or popup destination request appeared. Both temporary installations were removed successfully.
 
-Next: propose the Linux native runtime feasibility proof after review and merge. Actual WebView2 frame-to-native IPC source attribution, Android feasibility, and license approval remain open; do not claim full P0 or public distribution readiness.
+Actual WebView2 frame-to-native IPC source attribution remains open.
+
+## Linux x86_64 runtime proof — implementation, verification pending
+
+Branch: `feature/linux-runtime-proof`, based on `4273487` (merged PR #3). The shared desktop host now has a Linux target and a Linux-specific WebKitGTK `.deb` configuration. The Windows title and bundle identity remain unchanged. No new native commands or capabilities were added.
+
+| Check | Result |
+|---|---|
+| Windows regression | `cargo fmt --all -- --check`, locked workspace Clippy with `-D warnings`, and locked workspace tests passed (six tests). No fresh Windows installer smoke in this increment. |
+| Linux toolchain | Attempted in a disposable Debian 13.7 x86_64 copy. Official Debian package downloads did not finish; Rust 1.100.1 downloads encountered connection resets and timeouts. |
+| Linux build and package | Not run: prerequisites did not complete. No `.deb` or SHA-256 was produced. |
+| Linux install and desktop smoke | Not run: no package available. No claim about WebKitGTK rendering, navigation, or native IPC behavior. |
+| Environment cleanup | Removed the disposable distro and its temporary storage. The original Debian and `kiri` distros remained registered and stopped. No prerequisites were installed in either. |
+
+Next: use a Linux x86_64 runner with Rust and WebKitGTK prerequisites already provisioned. Run the locked checks, build and inspect the `.deb`, then install and exercise it in a named graphical environment before marking Linux verified. Android feasibility and license approval also remain pending.

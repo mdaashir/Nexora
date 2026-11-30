@@ -1,6 +1,6 @@
 # Nexora
 
-Nexora is a planned web-to-app build platform that uses native system WebViews instead of bundling Chromium. The current code is a **Windows x64 development proof only**. It loads a controlled local website directly; it does not accept user URLs or build requests, and it is not intended for distribution.
+Nexora is a planned web-to-app build platform that uses native system WebViews instead of bundling Chromium. The current code contains **Windows x64 and Linux x86_64 development proofs**. It loads a controlled local website directly; it does not accept user URLs or build requests, and it is not intended for distribution.
 
 ## Run the Windows proof
 
@@ -38,6 +38,18 @@ Get-FileHash 'target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe' -Al
 
 On a disposable Windows account or test VM, run the installer and launch **Nexora Windows Proof** from Start. Leave the fixture running, but run no Nexora build service. Verify the home page and same-origin link, then use the link on the second page to return. Click the cross-origin link and redirect; the home page should remain visible, although WebView2 may issue GET requests to the blocked destinations. Click the popup link; expect no extra window and no request for `/next?popup=1`. The home page and its subframe should report no default invoke transport. That indicator alone does not prove IPC isolation. Remove the proof using Windows Installed Apps.
 
+## Run the Linux proof
+
+Use an x86_64 Debian desktop environment with Rust from `rust-toolchain.toml`, Python 3.10+, Node.js with npm, and the `build-essential`, `pkg-config`, `libwebkit2gtk-4.1-dev`, and `libxdo-dev` packages. From the repository root, start `python3 tests/fixtures/runtime-site/server.py` and leave it running.
+
+```sh
+curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8765/ | grep 'Nexora fixture: home'
+(cd apps/runtime/src-tauri && npx --yes @tauri-apps/cli@2.13.0 build --ci --no-sign --bundles deb --target x86_64-unknown-linux-gnu -- --locked)
+sha256sum target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
+```
+
+On a disposable Linux test system, install the resulting local `.deb` with `apt install ./path/to/package.deb`, then launch **Nexora Linux Proof** from the application menu or run `nexora-runtime` as a normal desktop user. Use the same fixture links and bridge indicators as the Windows proof. Remove the package with `apt remove` using the package name reported by `dpkg-deb -f ./path/to/package.deb Package`.
+
 ## Status
 
-See [verification evidence](docs/PROGRESS.md), [architecture](docs/ARCHITECTURE.md), and [security scope](docs/SECURITY.md). Linux, Android, macOS, and iOS are not verified. The hosted frontend, API, queue, and packaging service are not implemented. The project name is provisional; the project license has not been selected by the author.
+See [verification evidence](docs/PROGRESS.md), [architecture](docs/ARCHITECTURE.md), and [security scope](docs/SECURITY.md). Windows has installed-app smoke evidence. The Linux build, package, and desktop smoke are pending verification. Android, macOS, and iOS are not verified. The hosted frontend, API, queue, and packaging service are not implemented. The project name is provisional; the project license has not been selected by the author.

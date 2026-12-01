@@ -106,4 +106,12 @@ The user merged PR #12; before running the smoke, a runner setup failure was fix
 
 WebKit emitted a non-fatal Xvfb DRI3 acceleration warning. The test passed on an Ubuntu virtual X11 display only; native desktop/Wayland compatibility and native frame-to-IPC authorization remain unverified. The original Debian distro was not changed.
 
-Locally, the smoke script compiled with `py_compile`, embedded workflow Bash passed `bash -n`, actionlint 1.7.12 passed both workflows, and workspace formatting, six tests, and Clippy passed. Android feasibility and license approval remain pending.
+Locally, the smoke script compiled with `py_compile`, embedded workflow Bash passed `bash -n`, actionlint 1.7.12 passed both workflows, and workspace formatting, six tests, and Clippy passed.
+
+## Android P0 feasibility — blocked before implementation
+
+Branch: `feature/android-runtime-proof`, based on merged `772be1b` (PR #13). This Windows host has no Android Studio/JDK, Android SDK/NDK, `ANDROID_HOME`/`ANDROID_SDK_ROOT`, emulator image, or attached device (`adb devices -l` is empty). No Android target, build, installer, emulator launch, or device smoke was claimed or attempted.
+
+Security finding from the pinned Tauri 2.13.0 API: `WebviewWindowBuilder::on_new_window` is explicitly documented as unsupported on Android/iOS (`tauri-2.13.0/src/webview/webview_window.rs`). The shared runtime currently relies on this callback to deny popups. Its `on_navigation` handler is present in Tauri's Android WebView client, but that does not establish popup denial, WebView permission behavior, redirects, or runtime IPC isolation on Android. Do not enable/label Android support until these are handled and verified at the native boundary.
+
+Next: provision an authorized Android SDK/JDK and an emulator or physical test device. Design and verify an Android-specific popup denial strategy against the pinned Tauri/Wry WebView implementation before adding the Android target. Then build, install, render the controlled fixture, test same-origin and cross-origin navigation, popups, bridge indicators, and cleanup; record the exact Android API level and device. Android feasibility and license approval remain pending.

@@ -59,6 +59,17 @@ Branch: `feature/linux-runtime-proof`, based on `4273487` (merged PR #3). The sh
 
 After PR #5 merged, workflow run [46483633375](https://github.com/mdaashir/Nexora/actions/runs/46483633375) ran on GitHub-hosted Ubuntu 24.04 x86_64. Prerequisite installation, `cargo fmt`, locked Clippy, and all six locked tests passed. Tauri built an unsigned 2.72 MiB package, `Nexora Linux Proof_0.1.0_amd64.deb`, and downloaded and hash-validated its GStreamer asset.
 
-The package-verification step failed before installation: its assumptions that `Package` equals the Cargo crate name and that Debian `Depends` always includes WebKitGTK were wrong. Upstream Tauri derives the Debian package name from product name. The fix inspects the actual `.deb` name, architecture, and executable path before install, then checks the installed executable's linkage and removal. The first run produced no verified package checksum or installation evidence. Rerun this workflow after the fix is merged. It does not test graphical rendering or general desktop compatibility.
+The initial run's package-verification assumptions failed before installation. The follow-up in [PR #7](https://github.com/mdaashir/Nexora/pull/7) fixed the archive executable path, and [PR #8](https://github.com/mdaashir/Nexora/pull/8) added package metadata and SHA-256 to the workflow summary.
 
-Next: run the corrected Ubuntu package workflow, then plan a separate graphical WebKitGTK smoke. Android feasibility and license approval remain pending.
+The successful checksum-reporting run was [46552096104](https://github.com/mdaashir/Nexora/actions/runs/46552096104), on GitHub-hosted Ubuntu 24.04 x86_64:
+
+| Check | Result |
+|---|---|
+| Locked Rust formatting, Clippy, and tests | Passed (six tests) |
+| Unsigned Debian build | Passed; `Nexora Linux Proof_0.1.0_amd64.deb`, 2.72 MiB |
+| Package metadata | `nexora-linux-proof`, version `0.1.0`, architecture `amd64`, installed size `10,773` KiB |
+| SHA-256 | `0b9d2f8662a5faa747494acbb664e386c95c61465a34ac4eefd79c5a88e753ed` |
+| Install, WebKitGTK linkage, removal | Passed on the Ubuntu runner; `libwebkit2gtk-4.1.so.0` resolved |
+| Graphical launch, rendering, and navigation | Not tested; the job has no GUI smoke |
+
+This verifies building and installing the package on the named Ubuntu runner; it does not establish general Debian compatibility or browser rendering. Next: perform a separate graphical WebKitGTK smoke in a named Linux environment. Android feasibility and license approval remain pending.

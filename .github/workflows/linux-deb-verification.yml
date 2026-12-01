@@ -72,11 +72,13 @@ jobs:
             exit 1
           fi
 
+          checksum=$(sha256sum "$deb")
+          metadata=$(dpkg-deb -f "$deb")
+          printf '%s\n%s\n' "$metadata" "$checksum"
           {
             echo '### Unsigned Linux x86_64 package'
             echo '```text'
-            dpkg-deb -f "$deb"
-            sha256sum "$deb"
+            printf '%s\n%s\n' "$metadata" "$checksum"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

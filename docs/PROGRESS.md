@@ -72,4 +72,10 @@ The successful checksum-reporting run was [46552096104](https://github.com/mdaas
 | Install, WebKitGTK linkage, removal | Passed on the Ubuntu runner; `libwebkit2gtk-4.1.so.0` resolved |
 | Graphical launch, rendering, and navigation | Not tested; the job has no GUI smoke |
 
-This verifies building and installing the package on the named Ubuntu runner; it does not establish general Debian compatibility or browser rendering. Next: perform a separate graphical WebKitGTK smoke in a named Linux environment. Android feasibility and license approval remain pending.
+This verifies building and installing the package on the named Ubuntu runner; it does not establish general Debian compatibility or browser rendering.
+
+## Linux graphical WebKitGTK smoke — blocked
+
+Branch: `test/linux-webkitgtk-smoke`, based on merged `be8ab20` (PR #9). The original Debian 13 WSL2 installation already exposes WSLg (`DISPLAY=:0`, `WAYLAND_DISPLAY=wayland-0`) but lacks WebKitGTK build prerequisites. To avoid changing the user's distro as requested, a disposable Debian export/import was attempted. Export completed, but WSL left the imported `NexoraLinuxGuiProof` distro stuck in `Installing`; it could not be invoked or unregistered normally. After `wsl --shutdown`, the disposable distro unregistered successfully and its temporary files were removed. The original `Debian` and `kiri` registrations remain present and stopped; no packages were installed into either.
+
+No `.deb` was installed into a GUI session. Rendering, navigation, popup handling, and WebKitGTK bridge indicators are **not tested**. The package lifecycle is verified separately by Ubuntu run [46552096104](https://github.com/mdaashir/Nexora/actions/runs/46552096104). Next: repeat this smoke on a provisioned Linux desktop or VM (or diagnose disposable WSL import availability) without altering the author's original Debian packages. Android feasibility and license approval remain pending.

@@ -2,6 +2,17 @@ name: Linux deb verification
 
 on:
   workflow_dispatch:
+    inputs:
+      graphical_smoke:
+        description: Also run the installed-app smoke under Xvfb
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      graphical_smoke:
+        description: Run the installed-app smoke in an isolated Xvfb session
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,7 +62,14 @@ jobs:
           npx --yes @tauri-apps/cli@2.13.0 build --ci --no-sign --bundles deb
           --target x86_64-unknown-linux-gnu -- --locked -vv
 
-      - name: Verify package metadata, installation, and removal
+      - name: Install isolated GUI smoke prerequisites
+        if: inputs.graphical_smoke
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth x11-xserver-utils dbus-x11 at-spi2-core libatk-adaptor python3-pyatspi fonts-dejavu-core
+
+      - name: Verify package metadata, installation, and linkage
+        id: install
         shell: bash
         run: |
           shopt -s nullglob
@@ -91,6 +109,30 @@ jobs:
             echo 'Missing shared libraries or system WebKitGTK linkage' >&2
             exit 1
           fi
-          sudo apt-get remove -y "$package"
-          test ! -e "/$binary"
-          echo 'Package install, linkage, and removal passed. No desktop smoke was run.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Exercise the installed app under Xvfb
+        if: inputs.graphical_smoke
+        run: |
+          id nexora-smoke >/dev/null 2>&1 || useradd --create-home --user-group nexora-smoke
+          install -d -o nexora-smoke -g nexora-smoke \
+            "$RUNNER_TEMP/nexora-smoke/data" \
+            "$RUNNER_TEMP/nexora-smoke/cache" \
+            "$RUNNER_TEMP/nexora-smoke/config"
+          test "$(stat -c %U "$RUNNER_TEMP/nexora-smoke/data")" = nexora-smoke
+          test "$(stat -c %U "$RUNNER_TEMP/nexora-smoke/cache")" = nexora-smoke
+          test "$(stat -c %U "$RUNNER_TEMP/nexora-smoke/config")" = nexora-smoke
+          timeout --kill-after=5s 3m xvfb-run -a -s '-screen 0 1280x900x24' \
+            dbus-run-session -- bash -euc "
+              xhost +SI:localuser:nexora-smoke
+              exec sudo -u nexora-smoke env DISPLAY=\"\$DISPLAY\" GDK_BACKEND=x11 GTK_MODULES=atk-bridge \\
+                XDG_DATA_HOME=\"\$1/data\" XDG_CACHE_HOME=\"\$1/cache\" XDG_CONFIG_HOME=\"\$1/config\" \\
+                /usr/bin/python3 tests/integration/linux_webkitgtk_smoke.py
+            " _ "$RUNNER_TEMP/nexora-smoke"
+          echo 'Installed-app WebKitGTK smoke passed on Ubuntu 24.04 under Xvfb.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove verified package
+        if: ${{ always() && !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          sudo apt-get remove -y nexora-linux-proof
+          test ! -e /usr/bin/nexora-runtime
+          echo 'Package install, linkage, and removal passed.' >> "$GITHUB_STEP_SUMMARY"

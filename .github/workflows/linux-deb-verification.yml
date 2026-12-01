@@ -113,21 +113,17 @@ jobs:
       - name: Exercise the installed app under Xvfb
         if: inputs.graphical_smoke
         run: |
-          id nexora-smoke >/dev/null 2>&1 || useradd --create-home --user-group nexora-smoke
-          install -d -o nexora-smoke -g nexora-smoke \
-            "$RUNNER_TEMP/nexora-smoke/data" \
-            "$RUNNER_TEMP/nexora-smoke/cache" \
-            "$RUNNER_TEMP/nexora-smoke/config"
-          test "$(stat -c %U "$RUNNER_TEMP/nexora-smoke/data")" = nexora-smoke
-          test "$(stat -c %U "$RUNNER_TEMP/nexora-smoke/cache")" = nexora-smoke
-          test "$(stat -c %U "$RUNNER_TEMP/nexora-smoke/config")" = nexora-smoke
+          smoke_home="$RUNNER_TEMP/nexora-smoke"
+          install -d -o runner -g runner \
+            "$smoke_home" "$smoke_home/data" "$smoke_home/cache" "$smoke_home/config"
+          test "$(stat -c %U "$smoke_home")" = runner
           timeout --kill-after=5s 3m xvfb-run -a -s '-screen 0 1280x900x24' \
             dbus-run-session -- bash -euc "
-              xhost +SI:localuser:nexora-smoke
-              exec sudo -u nexora-smoke env DISPLAY=\"\$DISPLAY\" GDK_BACKEND=x11 GTK_MODULES=atk-bridge \\
+              xhost +SI:localuser:runner
+              exec sudo -u runner env HOME=\"\$1\" DISPLAY=\"\$DISPLAY\" GDK_BACKEND=x11 GTK_MODULES=atk-bridge \\
                 XDG_DATA_HOME=\"\$1/data\" XDG_CACHE_HOME=\"\$1/cache\" XDG_CONFIG_HOME=\"\$1/config\" \\
                 /usr/bin/python3 tests/integration/linux_webkitgtk_smoke.py
-            " _ "$RUNNER_TEMP/nexora-smoke"
+            " _ "$smoke_home"
           echo 'Installed-app WebKitGTK smoke passed on Ubuntu 24.04 under Xvfb.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove verified package

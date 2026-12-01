@@ -1,0 +1,13 @@
+name: Linux WebKitGTK smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installed-app:
+    uses: ./.github/workflows/linux-deb-verification.yml
+    with:
+      graphical_smoke: true

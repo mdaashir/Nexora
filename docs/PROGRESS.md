@@ -84,4 +84,10 @@ After PR #10 merged, rechecked GUI availability and retried the smoke on branch 
 
 A fresh WSL export completed, but WSL left the disposable `NexoraLinuxGuiProof` import in `Installing` and rejected shell execution. `wsl --shutdown` removed it from the distro list, so no app was installed or launched. Removed the attempt's temporary archive and directory; confirmed the original `Debian` and `kiri` distros remain registered and stopped.
 
-No `.deb` was installed into a GUI session. Rendering, navigation, popup handling, and WebKitGTK bridge indicators are **not tested**. The package lifecycle is independently verified by Ubuntu run [46552096104](https://github.com/mdaashir/Nexora/actions/runs/46552096104). Next: use a provisioned Linux desktop/VM or repair WSL disposable import first, then perform the GUI smoke without altering the original Debian packages. Android feasibility and license approval remain pending.
+No `.deb` was installed into a GUI session. Rendering, navigation, popup handling, and WebKitGTK bridge indicators are **not tested**. The package lifecycle is independently verified by Ubuntu run [46552096104](https://github.com/mdaashir/Nexora/actions/runs/46552096104).
+
+## Ubuntu Xvfb WebKitGTK smoke — hosted result pending
+
+On branch `test/linux-xvfb-webkitgtk-smoke`, added the manually dispatched **Linux WebKitGTK smoke** workflow. It reuses the locked package build/install/linkage job and conditionally installs Xvfb, D-Bus, AT-SPI, and `python3-pyatspi`. Its separate Python harness inspects rendered headings and bridge indicators, activates the fixture's real links through AT-SPI, checks page retention and app window count after canceled cross-origin navigation and popup, and records fixture requests. A passing Ubuntu Xvfb run would only verify that named virtual-X11 environment; it would not imply native-desktop/Wayland support or native IPC isolation.
+
+Locally, the smoke script compiled with `py_compile`, workflow Bash passed `bash -n`, actionlint 1.7.12 passed both workflows, and workspace formatting, six tests, and Clippy passed. The original Debian remains untouched. No hosted GUI run has been triggered yet; the required GitHub-hosted result remains pending review/merge. Android feasibility and license approval remain pending.

@@ -90,4 +90,20 @@ No `.deb` was installed into a GUI session. Rendering, navigation, popup handlin
 
 On branch `test/linux-xvfb-webkitgtk-smoke`, added the manually dispatched **Linux WebKitGTK smoke** workflow. It reuses the locked package build/install/linkage job and conditionally installs Xvfb, D-Bus, AT-SPI, and `python3-pyatspi`. Its separate Python harness inspects rendered headings and bridge indicators, activates the fixture's real links through AT-SPI, checks page retention and app window count after canceled cross-origin navigation and popup, and records fixture requests. A passing Ubuntu Xvfb run would only verify that named virtual-X11 environment; it would not imply native-desktop/Wayland support or native IPC isolation.
 
-Locally, the smoke script compiled with `py_compile`, workflow Bash passed `bash -n`, actionlint 1.7.12 passed both workflows, and workspace formatting, six tests, and Clippy passed. The original Debian remains untouched. No hosted GUI run has been triggered yet; the required GitHub-hosted result remains pending review/merge. Android feasibility and license approval remain pending.
+The user merged PR #12; before running the smoke, a runner setup failure was fixed in commit `02218d7` (committed directly to `main` by mistake; author was notified). Hosted run [46720231226](https://github.com/mdaashir/Nexora/actions/runs/46720231226) used source `02218d7` on GitHub-hosted Ubuntu 24.04 x86_64 under Xvfb:
+
+| Check | Result |
+|---|---|
+| Locked Rust format, Clippy, tests | Passed (six tests) |
+| Unsigned package | Built and installed: `nexora-linux-proof` 0.1.0, amd64, 2.72 MiB |
+| Package SHA-256 | `b5a1fa2896079d9d8c86f6e2325bbf21883ba57fadc94b94d78cdb9d6977a0f4` |
+| Installed WebKitGTK linkage | `libwebkit2gtk-4.1.so.0` resolved |
+| GUI render via AT-SPI | Main fixture heading, main-frame bridge indicator, and subframe bridge indicator rendered |
+| Same-origin navigation | Next page rendered and return navigation restored home |
+| Cross-origin link and redirect | Home remained rendered; redirect request appeared in fixture log. This does not mean network traffic is blocked |
+| Popup | Home remained rendered, window count did not increase, popup target request absent |
+| Cleanup | Temporary fixture/app processes stopped and package removal passed |
+
+WebKit emitted a non-fatal Xvfb DRI3 acceleration warning. The test passed on an Ubuntu virtual X11 display only; native desktop/Wayland compatibility and native frame-to-IPC authorization remain unverified. The original Debian distro was not changed.
+
+Locally, the smoke script compiled with `py_compile`, embedded workflow Bash passed `bash -n`, actionlint 1.7.12 passed both workflows, and workspace formatting, six tests, and Clippy passed. Android feasibility and license approval remain pending.

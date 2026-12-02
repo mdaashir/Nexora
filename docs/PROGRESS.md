@@ -116,6 +116,8 @@ Security finding from the pinned Tauri 2.13.0 API: `WebviewWindowBuilder::on_new
 
 Next: provision an authorized Android SDK/JDK and an emulator or physical test device. Meet the [Android popup/isolation gate](SECURITY.md#android-feasibility-gate) against the pinned Tauri/Wry WebView implementation before adding the Android target. Then build, install, render the controlled fixture, test same-origin and cross-origin navigation, popups, bridge indicators, and cleanup; record the exact Android API level and device. Android feasibility and license approval remain pending.
 
-## Public URL validation — security gate documented; implementation not started
+## Public URL syntax policy — fetching security gate remains open
 
-The current workspace has no hosted API, HTTP fetcher, DNS resolver or URL submission path. `FixtureUrl` in `crates/domain` is only for the loopback runtime fixture. The required SSRF rules and deterministic test matrix are documented in [SECURITY.md](SECURITY.md#future-public-url-validation-gate-p0) and linked from the P0 plan. No public URL policy, DNS-pinned connector, redirect handling, egress enforcement, or SSRF test has been implemented or verified. Keep server-side fetching disabled until the full gate passes.
+Branch: `feature/url-validation-policy`, based on merged `6f4a05e` (PR #18). Added `SubmittedHttpUrl` to `crates/domain`: parse absolute HTTP(S), reject unsupported schemes and URL userinfo, and preserve the parsed URL. Three deterministic tests cover accepted path/query/fragment preservation, scheme/relative/credential rejection, and malformed/missing authorities. The parser deliberately accepts private/loopback IP literals; it has no DNS, IP-range, redirect, network, proxy, or egress behavior and is not an SSRF control.
+
+`cargo fmt --all -- --check`, `cargo test --workspace --locked` (nine tests), and `cargo clippy --workspace --all-targets --locked -- -D warnings` passed. The full DNS-pinned fetch, redirect, response-limit, proxy and egress gate remains documented in [SECURITY.md](SECURITY.md#future-public-url-validation-gate-p0). No server-side fetcher exists; keep public URL fetching disabled.

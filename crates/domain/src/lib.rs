@@ -1,6 +1,7 @@
 //! Typed inputs for Nexora's controlled runtime proof, independent of Tauri.
 
 use serde::Deserialize;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use thiserror::Error;
 use url::{Host, Url};
 
@@ -153,6 +154,122 @@ impl SubmittedHttpUrl {
     }
 }
 
+/// Outcome of the pure URL-policy preflight; no variant performs a network request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrlPreflight {
+    /// Scheme and explicit-port policy failed.
+    Denied,
+    /// A literal IP passed the checked special-purpose address table.
+    /// This is not authorization to connect.
+    LiteralAddressCandidate(IpAddr),
+    /// A hostname requires DNS-answer validation and connection pinning.
+    RequiresDnsValidation,
+}
+
+/// Pure policy for syntax-parsed URLs and already-resolved address literals.
+///
+/// This type never performs DNS or network I/O. Its literal ranges are a manually
+/// reviewed policy snapshot, not a live IANA registry check. A public-looking
+/// literal or a hostname is never authorized to connect by this preflight alone.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FetchPolicy;
+
+impl FetchPolicy {
+    /// Construct the initial direct-fetch policy (ports 80 and 443 only).
+    pub const fn new() -> Self {
+        Self
+    }
+
+    /// Check scheme/port policy and classify a literal; request DNS validation for names.
+    pub fn preflight(self, url: &SubmittedHttpUrl) -> UrlPreflight {
+        let port = url.0.port_or_known_default();
+        let port_allowed = matches!(
+            (url.0.scheme(), port),
+            ("http", Some(80)) | ("https", Some(443))
+        );
+        if !port_allowed {
+            return UrlPreflight::Denied;
+        }
+        match url.0.host() {
+            Some(Host::Ipv4(address)) if is_ipv4_candidate(address) => {
+                UrlPreflight::LiteralAddressCandidate(IpAddr::V4(address))
+            }
+            Some(Host::Ipv6(address)) if is_ipv6_candidate(address) => {
+                UrlPreflight::LiteralAddressCandidate(IpAddr::V6(address))
+            }
+            Some(Host::Ipv4(_) | Host::Ipv6(_)) | None => UrlPreflight::Denied,
+            Some(Host::Domain(_)) => UrlPreflight::RequiresDnsValidation,
+        }
+    }
+}
+
+fn is_ipv4_candidate(address: Ipv4Addr) -> bool {
+    const NON_GLOBAL: &[(u32, u8)] = &[
+        (0x0000_0000, 8),  // 0.0.0.0/8, this network
+        (0x0a00_0000, 8),  // 10.0.0.0/8, private
+        (0x6440_0000, 10), // 100.64.0.0/10, shared address space
+        (0x7f00_0000, 8),  // 127.0.0.0/8, loopback
+        (0xa9fe_0000, 16), // 169.254.0.0/16, link local and metadata
+        (0xac10_0000, 12), // 172.16.0.0/12, private
+        (0xc000_0000, 24), // 192.0.0.0/24, protocol assignments
+        (0xc000_0200, 24), // 192.0.2.0/24, documentation
+        (0xc058_6302, 32), // 192.88.99.2/32, deprecated relay anycast
+        (0xc0a8_0000, 16), // 192.168.0.0/16, private
+        (0xc612_0000, 15), // 198.18.0.0/15, benchmarking
+        (0xc633_6400, 24), // 198.51.100.0/24, documentation
+        (0xcb00_7100, 24), // 203.0.113.0/24, documentation
+        (0xe000_0000, 4),  // 224.0.0.0/4, multicast
+        (0xf000_0000, 4),  // 240.0.0.0/4, reserved
+    ];
+    let value = u32::from(address);
+    !NON_GLOBAL
+        .iter()
+        .any(|(network, prefix)| in_ipv4_prefix(value, *network, *prefix))
+}
+
+fn in_ipv4_prefix(address: u32, network: u32, prefix: u8) -> bool {
+    let mask = u32::MAX.checked_shl(u32::from(32 - prefix)).unwrap_or(0);
+    address & mask == network & mask
+}
+
+fn is_ipv6_candidate(address: Ipv6Addr) -> bool {
+    let value = u128::from(address);
+    // Never treat an IPv4-mapped IPv6 literal as a globally reachable IPv6
+    // destination; classify it through a separately reviewed dual-stack policy.
+    if address.to_ipv4_mapped().is_some() {
+        return false;
+    }
+    // Global unicast is currently allocated from 2000::/3. Apply the explicit
+    // special-purpose table below even inside that allocation.
+    if !in_ipv6_prefix(value, 0x2000_0000_0000_0000_0000_0000_0000_0000, 3) {
+        return false;
+    }
+    const NON_GLOBAL: &[(u128, u8)] = &[
+        (0x0000_0000_0000_0000_0000_0000_0000_0000, 128), // unspecified
+        (0x0000_0000_0000_0000_0000_0000_0000_0001, 128), // loopback
+        (0x0000_0000_0000_0000_0000_0000_0000_0000, 96),  // IPv4-mapped
+        (0x0064_ff9b_0001_0000_0000_0000_0000_0000, 48),  // local-use translation prefix
+        (0x0100_0000_0000_0000_0000_0000_0000_0000, 64),  // discard-only
+        (0x0100_0000_0000_0000_0000_0001_0000_0000, 64),  // dummy prefix
+        (0x2001_0002_0000_0000_0000_0000_0000_0000, 48),  // benchmarking
+        (0x2001_0db8_0000_0000_0000_0000_0000_0000, 32),  // documentation
+        (0x3fff_0000_0000_0000_0000_0000_0000_0000, 20),  // documentation
+        (0x5f00_0000_0000_0000_0000_0000_0000_0000, 16),  // SRv6 SIDs
+        (0xfc00_0000_0000_0000_0000_0000_0000_0000, 7),   // unique local
+        (0xfe80_0000_0000_0000_0000_0000_0000_0000, 10),  // link local
+        (0xff00_0000_0000_0000_0000_0000_0000_0000, 8),   // multicast
+    ];
+    let value = u128::from(address);
+    !NON_GLOBAL
+        .iter()
+        .any(|(network, prefix)| in_ipv6_prefix(value, *network, *prefix))
+}
+
+fn in_ipv6_prefix(address: u128, network: u128, prefix: u8) -> bool {
+    let mask = u128::MAX.checked_shl(u32::from(128 - prefix)).unwrap_or(0);
+    address & mask == network & mask
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +305,124 @@ mod tests {
     fn submitted_http_url_requires_an_absolute_http_authority() {
         for input in ["", "http:", "https:///missing-host", "http://[::1"] {
             assert!(SubmittedHttpUrl::try_from(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn fetch_policy_allows_only_http_80_and_https_443_syntax() {
+        let policy = FetchPolicy::new();
+        for (input, allowed) in [
+            ("http://example.test/", true),
+            ("http://example.test:80/", true),
+            ("https://example.test/", true),
+            ("https://example.test:443/", true),
+            ("http://example.test:443/", false),
+            ("https://example.test:80/", false),
+            ("http://example.test:8080/", false),
+        ] {
+            let url = SubmittedHttpUrl::try_from(input).unwrap();
+            let expected = if allowed {
+                UrlPreflight::RequiresDnsValidation
+            } else {
+                UrlPreflight::Denied
+            };
+            assert_eq!(policy.preflight(&url), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn fetch_policy_rejects_non_global_ipv4_and_ipv6_literals() {
+        let policy = FetchPolicy::new();
+        for input in [
+            "http://0.1.2.3/",
+            "http://10.0.0.1/",
+            "http://100.64.0.1/",
+            "http://127.0.0.1/",
+            "http://127.1/",
+            "http://0177.0.0.1/",
+            "http://0x7f000001/",
+            "http://2130706433/",
+            "http://169.254.1.1/",
+            "http://172.16.0.1/",
+            "http://192.0.0.1/",
+            "http://192.0.2.1/",
+            "http://192.88.99.2/",
+            "http://192.168.1.1/",
+            "http://198.18.0.1/",
+            "http://198.51.100.1/",
+            "http://203.0.113.1/",
+            "http://224.0.0.1/",
+            "http://240.0.0.1/",
+            "http://255.255.255.255/",
+            "http://[::]/",
+            "http://[::1]/",
+            "http://[::ffff:192.0.2.1]/",
+            "http://[::ffff:8.8.8.8]/",
+            "http://[64:ff9b:1::1]/",
+            "http://[100::1]/",
+            "http://[2001:db8::1]/",
+            "http://[3fff::1]/",
+            "http://[5f00::1]/",
+            "http://[fc00::1]/",
+            "http://[fe80::1]/",
+            "http://[ff02::1]/",
+        ] {
+            let url = SubmittedHttpUrl::try_from(input).unwrap();
+            assert_eq!(policy.preflight(&url), UrlPreflight::Denied, "{input}");
+        }
+    }
+
+    #[test]
+    fn fetch_policy_marks_representative_public_ip_literals_as_candidates() {
+        let policy = FetchPolicy::new();
+        for (input, address) in [
+            ("https://8.8.8.8/", IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))),
+            (
+                "https://[2606:4700:4700::1111]/",
+                IpAddr::V6("2606:4700:4700::1111".parse().unwrap()),
+            ),
+        ] {
+            let url = SubmittedHttpUrl::try_from(input).unwrap();
+            assert_eq!(
+                policy.preflight(&url),
+                UrlPreflight::LiteralAddressCandidate(address),
+                "{input}"
+            );
+        }
+
+        let hostname = SubmittedHttpUrl::try_from("https://example.test/").unwrap();
+        assert_eq!(
+            policy.preflight(&hostname),
+            UrlPreflight::RequiresDnsValidation
+        );
+        // The pure policy requests DNS validation; it does not authorize a connection.
+    }
+
+    #[test]
+    fn fetch_policy_requires_dns_validation_for_hostnames() {
+        let policy = FetchPolicy::new();
+        for input in ["http://example.test/", "https://example.test:443/"] {
+            let url = SubmittedHttpUrl::try_from(input).unwrap();
+            assert_eq!(policy.preflight(&url), UrlPreflight::RequiresDnsValidation);
+        }
+    }
+
+    #[test]
+    fn fetch_policy_rejects_non_global_ipv6_allocations() {
+        let policy = FetchPolicy::new();
+        for input in ["http://[3fff::1]/", "http://[4000::1]/"] {
+            let url = SubmittedHttpUrl::try_from(input).unwrap();
+            assert_eq!(policy.preflight(&url), UrlPreflight::Denied, "{input}");
+        }
+        for input in ["http://[2000::1]/", "https://[2606:4700:4700::1111]/"] {
+            let url = SubmittedHttpUrl::try_from(input).unwrap();
+            assert!(
+                matches!(
+                    policy.preflight(&url),
+                    UrlPreflight::LiteralAddressCandidate(_)
+                ),
+                "{input}"
+            );
         }
     }
 

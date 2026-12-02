@@ -159,11 +159,20 @@ impl SubmittedHttpUrl {
 pub enum UrlPreflight {
     /// Scheme and explicit-port policy failed.
     Denied,
-    /// A literal IP passed the checked special-purpose address table.
-    /// This is not authorization to connect.
+    /// One literal IP is outside the checked non-global address table.
+    /// This is only a candidate; it is not authorization to connect.
     LiteralAddressCandidate(IpAddr),
     /// A hostname requires DNS-answer validation and connection pinning.
     RequiresDnsValidation,
+}
+
+/// Outcome when applying the literal-address table to a caller-supplied DNS answer set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DnsAnswerPreflight {
+    /// No answers were supplied, or at least one answer is non-global by policy.
+    Denied,
+    /// Every supplied answer is a candidate; all answers must still be pinned/checked.
+    ConnectionCandidatesRequired,
 }
 
 /// Pure policy for syntax-parsed URLs and already-resolved address literals.
@@ -200,6 +209,33 @@ impl FetchPolicy {
             Some(Host::Ipv4(_) | Host::Ipv6(_)) | None => UrlPreflight::Denied,
             Some(Host::Domain(_)) => UrlPreflight::RequiresDnsValidation,
         }
+    }
+
+    /// Classify a supplied DNS answer set for a hostname requiring DNS validation.
+    ///
+    /// Literal URL hosts are not accepted by this DNS-answer path. Empty or
+    /// mixed/non-global answer sets fail closed. A positive result still requires
+    /// a connector that pins the actual socket to one checked answer.
+    pub fn preflight_answers(
+        self,
+        url: &SubmittedHttpUrl,
+        answers: &[IpAddr],
+    ) -> DnsAnswerPreflight {
+        if !matches!(self.preflight(url), UrlPreflight::RequiresDnsValidation)
+            || answers.is_empty()
+            || answers.iter().any(|answer| !is_ip_candidate(*answer))
+        {
+            DnsAnswerPreflight::Denied
+        } else {
+            DnsAnswerPreflight::ConnectionCandidatesRequired
+        }
+    }
+}
+
+fn is_ip_candidate(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => is_ipv4_candidate(address),
+        IpAddr::V6(address) => is_ipv6_candidate(address),
     }
 }
 
@@ -248,7 +284,10 @@ fn is_ipv6_candidate(address: Ipv6Addr) -> bool {
         (0x0000_0000_0000_0000_0000_0000_0000_0000, 128), // unspecified
         (0x0000_0000_0000_0000_0000_0000_0000_0001, 128), // loopback
         (0x0000_0000_0000_0000_0000_0000_0000_0000, 96),  // IPv4-mapped
-        (0x0064_ff9b_0001_0000_0000_0000_0000_0000, 48),  // local-use translation prefix
+        (0x0064_ff9b_0000_0000_0000_0000_0000_0000, 96),  // well-known NAT64
+        (0x0064_ff9b_0001_0000_0000_0000_0000_0000, 48),  // local-use NAT64
+        (0x2001_0000_0000_0000_0000_0000_0000_0000, 32),  // Teredo
+        (0x2002_0000_0000_0000_0000_0000_0000_0000, 16),  // 6to4
         (0x0100_0000_0000_0000_0000_0000_0000_0000, 64),  // discard-only
         (0x0100_0000_0000_0000_0000_0001_0000_0000, 64),  // dummy prefix
         (0x2001_0002_0000_0000_0000_0000_0000_0000, 48),  // benchmarking
@@ -358,7 +397,10 @@ mod tests {
             "http://[::1]/",
             "http://[::ffff:192.0.2.1]/",
             "http://[::ffff:8.8.8.8]/",
+            "http://[64:ff9b::808:808]/",
             "http://[64:ff9b:1::1]/",
+            "http://[2001:0::1]/",
+            "http://[2002:0808:0808::]/",
             "http://[100::1]/",
             "http://[2001:db8::1]/",
             "http://[3fff::1]/",
@@ -422,6 +464,70 @@ mod tests {
                     UrlPreflight::LiteralAddressCandidate(_)
                 ),
                 "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn fetch_policy_dns_answers_fail_closed_for_empty_or_mixed_sets() {
+        let policy = FetchPolicy::new();
+        let hostname = SubmittedHttpUrl::try_from("https://example.test/").unwrap();
+        assert_eq!(
+            policy.preflight_answers(&hostname, &[]),
+            DnsAnswerPreflight::Denied
+        );
+
+        let mixed_ipv4 = ["8.8.8.8".parse().unwrap(), "10.0.0.1".parse().unwrap()];
+        assert_eq!(
+            policy.preflight_answers(&hostname, &mixed_ipv4),
+            DnsAnswerPreflight::Denied
+        );
+
+        let mixed_dual_stack = [
+            "2606:4700:4700::1111".parse().unwrap(),
+            "::1".parse().unwrap(),
+        ];
+        assert_eq!(
+            policy.preflight_answers(&hostname, &mixed_dual_stack),
+            DnsAnswerPreflight::Denied
+        );
+    }
+
+    #[test]
+    fn fetch_policy_dns_answers_require_connection_pinning() {
+        let policy = FetchPolicy::new();
+        let hostname = SubmittedHttpUrl::try_from("https://example.test/").unwrap();
+        let public_answers = [
+            "8.8.8.8".parse().unwrap(),
+            "2606:4700:4700::1111".parse().unwrap(),
+        ];
+        assert_eq!(
+            policy.preflight_answers(&hostname, &public_answers),
+            DnsAnswerPreflight::ConnectionCandidatesRequired
+        );
+    }
+
+    #[test]
+    fn fetch_policy_dns_answers_cannot_authorize_literal_url_hosts() {
+        let policy = FetchPolicy::new();
+        let literal = SubmittedHttpUrl::try_from("https://8.8.8.8/").unwrap();
+        let answers = ["8.8.8.8".parse().unwrap()];
+        assert_eq!(
+            policy.preflight_answers(&literal, &answers),
+            DnsAnswerPreflight::Denied
+        );
+    }
+
+    #[test]
+    fn fetch_policy_dns_answers_reject_special_purpose_ipv6_allocations() {
+        let policy = FetchPolicy::new();
+        let hostname = SubmittedHttpUrl::try_from("https://example.test/").unwrap();
+        for answer in ["2001:db8::1", "fc00::1", "fe80::1", "::ffff:8.8.8.8"] {
+            let parsed: IpAddr = answer.parse().unwrap();
+            assert_eq!(
+                policy.preflight_answers(&hostname, &[parsed]),
+                DnsAnswerPreflight::Denied,
+                "{answer}"
             );
         }
     }

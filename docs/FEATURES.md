@@ -1,11 +1,12 @@
 # Features
 
-| Capability | Desktop P0 proof acceptance | Not in this increment |
+| Capability | Verified desktop/virtual-display P0 evidence | Not in this increment |
 |---|---|---|
-| Application identity | Fixed Nexora proof identity per target, package version, and manifest schema version | User branding, icons, update continuity |
-| Website | Controlled loopback fixture loaded directly in WebView2 or WebKitGTK; same-origin link works | Public URL submission, metadata, login and media compatibility |
-| WebView | One remote WebView; no privileged controls or remote capabilities; reject cross-origin top-level navigation and popup requests | Native controls and platform adapters |
-| Package | Unsigned Windows x64 NSIS installer or Linux x86_64 `.deb` with recorded SHA-256; verify install, launch, navigation and uninstall separately | Production signing, public distribution, AppImage, and other targets |
-| Linux GUI check | Manual Ubuntu 24.04 x86_64 Xvfb smoke via AT-SPI; verify rendered fixture and navigation actions | Native desktop/Wayland compatibility, Debian distro matrix, real-user graphical session, and native IPC isolation |
+| Windows runtime | Unsigned x64 NSIS package; WebView2 fixture render, same-origin navigation, popup check, install and uninstall observed on Windows 26H1 | Other Windows versions and signing |
+| Linux package | Unsigned x86_64 `.deb`; build, install, WebKitGTK linkage, removal and SHA-256 verified on Ubuntu 24.04 | Debian distro matrix, AppImage and public distribution |
+| Linux GUI runtime | Ubuntu 24.04 x86_64 under Xvfb; AT-SPI observed fixture and subframe indicators, same-origin navigation, home-page retention after cross-origin/popup attempts | Native desktop and Wayland; this is virtual X11, not native Linux desktop verification |
+| Android | Not enabled or verified; Android Studio/JDK/SDK/device unavailable, and the pinned Tauri `on_new_window` hook is unsupported on Android | All Android builds, installation, WebView rendering and popup denial; resolve native popup policy first |
+| Website trust boundary | One remote WebView and no capabilities or native commands | Remote subresource isolation, actual frame-to-native IPC authorization, arbitrary URL compatibility |
+| Product scope | Controlled loopback fixture only | Public URL submission, metadata, login and media compatibility |
 
 See [AGENTS.md](../AGENTS.md) for full product acceptance criteria.

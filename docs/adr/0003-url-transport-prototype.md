@@ -1,0 +1,57 @@
+# ADR 0003: Evaluate a pinned-IP HTTP transport before production fetching
+
+- **Status:** Proposed evaluation plan; no client selected and no fetching authorized
+- **Date:** 2026-12-02
+- **Depends on:** [ADR 0001](0001-ssrf-safe-url-validation.md), [ADR 0002](0002-ssrf-validation-implementation-blueprint.md)
+- **Scope:** Disposable local-fixture prototype only. This decision does not add a production HTTP client, resolver, fetch service, API endpoint, or worker egress policy.
+
+## Context
+
+The workspace implements syntax parsing and a pure `FetchPolicy`, not DNS resolution or network access. ADR 0002 requires a connector to use exactly a previously approved socket address while retaining the original hostname for TLS SNI, certificate verification, and HTTP authority. It also requires redirects and ambient proxies to be disabled. A client's DNS override API alone does not prove those wire-level properties. No production worker/API composition root or isolated egress environment exists.
+
+The mandatory stack calls for `reqwest` with `rustls`; it does not authorize weakening the connection-pinning boundary to accommodate a client API. Tokio `TcpStream` plus Hyper and rustls are a fallback evaluation candidate only if the required stack cannot demonstrate the invariant and a separate architecture decision approves the deviation.
+
+## Decision under evaluation
+
+Evaluate an exact locked Reqwest/rustls version first. Prototype only against local fixtures using an injected test resolver and local test certificate authority. Compare Reqwest's resolver override plus connector facilities against an explicit custom connector. Do not select a transport based only on docs, mock tests, a successful HTTP response, or a resolver override.
+
+The prototype must express two distinct values:
+
+- **TLS/HTTP origin:** original validated hostname, scheme, and approved port; used for SNI, certificate hostname verification, and HTTP Host/`:authority`.
+- **Pinned transport destination:** a specific `SocketAddr` selected from the complete checked DNS answer set; used by the socket connect operation.
+
+These must not be collapsed into a rewritten IP-literal URL. The prototype will instrument the test connector and fixture server to assert which address was connected and which host was used for TLS and HTTP. If the client cannot reliably preserve both or cannot expose enough evidence to test the invariant, reject that client configuration and evaluate a lower-level connector before proposing a production choice.
+
+## Required prototype cases
+
+1. **DNS answer installation:** a local fake resolver supplies a test hostname with deterministic addresses. A mixed allowed/denied set is rejected before the connector is called. A successful set results in exactly one connection to an approved answer; there is no second uncontrolled hostname lookup, fallback, or unpinned retry.
+2. **Rebinding:** change the fake resolver's answer after validation. Prove the active connector still uses only the previously checked socket address. A reconnect must begin a fresh complete validation, not reuse a stale authorization.
+3. **TLS identity:** use a local CA and a certificate for the test hostname. Connect TCP to the pinned IP but require the original hostname for SNI and certificate verification. Assert the HTTP Host/`:authority` remains the hostname. A certificate for another hostname and an untrusted certificate must fail.
+4. **Redirect handling:** client automatic redirects are explicitly disabled. Return a fixture redirect and verify no second request occurs until application code separately validates and pins the next hop. Test relative/absolute `Location`, HTTPS downgrade, credentials, redirect loops/limit, and redirect to a denied IP.
+5. **Proxy isolation:** run with hostile uppercase and lowercase proxy environment values, including `NO_PROXY`, and assert requests still use the instrumented direct pinned connector. The client must explicitly disable system/environment proxies. Any required proxy is a separate policy-aware boundary, not part of this prototype.
+6. **Peer and lifecycle assertions:** inspect the actual connected peer before transmitting the HTTP request; reject mismatch. Exercise DNS/connect/TLS/read/total timeouts and cancellation locally. Do not buffer an unbounded response; apply separate wire-byte and decompressed-byte caps in the eventual streaming boundary.
+7. **Safety and reproducibility:** use loopback-only fixtures, deterministic fake DNS and local certificates; never contact a public site. Pin all prototype dependencies. Do not log credentials, full sensitive query values, test private keys, or environment proxy values.
+
+## Candidate comparison and gates
+
+| Candidate | Potential advantage | Required proof / unresolved concern |
+|---|---|---|
+| Reqwest + rustls + fixed resolver answers/custom connector | Aligns with mandatory Reqwest/rustls stack and supplies HTTP/TLS features | Prove fixed answers reach the exact socket, preserve URL-host TLS identity, prevent environment proxy bypass, and expose the peer for assertions. DNS override alone is not proof. |
+| Hyper + custom pinned connector + rustls | Explicit control of URI origin and socket destination at the connection service | More protocol/pool/TLS integration responsibility; confirm redirects, proxy absence, pooling partition, timeouts, streaming and MSRV/licences before proposing any approved deviation. |
+
+Do not commit the final transport selection until the prototype matrix passes on the exact locked versions and the author reviews compatibility and dependency implications. A passing local prototype verifies only the tested connector behavior; it does not establish worker egress enforcement or authorize a production fetcher.
+
+## Out of scope and status
+
+No implementation code, dependency, Cargo lockfile change, network request, DNS resolver, URL-fetch endpoint, SSRF claim, or worker/network configuration is included. Approved initial policies remain HTTP port 80 / HTTPS port 443 and direct connections with proxy environment ignored; changes require separate approval. The address table remains a manual IANA-informed snapshot, the resolver/connector are unimplemented, redirects remain unfetched, and public fetching stays disabled.
+
+Next approval after this design: implement the isolated local-fixture transport prototype only. Production URL fetching requires separate review and the full ADR 0002 test and egress gates.
+
+## References
+
+- [ADR 0001: server-side HTTP URL validation and connection pinning](0001-ssrf-safe-url-validation.md)
+- [ADR 0002: SSRF validation implementation blueprint](0002-ssrf-validation-implementation-blueprint.md)
+- [Project safe URL validation requirement](../../AGENTS.md#L188)
+- [Reqwest client builder API](https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html)
+- [Hyper client connectors](https://docs.rs/hyper-util/latest/hyper_util/client/legacy/connect/index.html)
+- [Rustls client configuration](https://docs.rs/rustls/latest/rustls/client/struct.ClientConfig.html)

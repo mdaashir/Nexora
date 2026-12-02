@@ -1,6 +1,6 @@
 # Architecture
 
-The current milestone exercises only the generated runtime boundary. The hosted frontend, API, durable queue, workers and artifact store specified in [AGENTS.md](../AGENTS.md) are not implemented.
+The verified host targets are Windows x64 and Linux x86_64. Linux package lifecycle and a virtual-X11 WebKitGTK smoke passed on GitHub-hosted Ubuntu 24.04; this is not native desktop, Wayland, or distro-matrix verification. Android is not enabled or verified. Its next feasibility step must resolve the unsupported Android popup hook described in [SECURITY.md](SECURITY.md) before packaging. The hosted frontend, API, durable queue, workers and artifact store specified in [AGENTS.md](../AGENTS.md) are not implemented.
 
 ```mermaid
 flowchart LR

@@ -43,9 +43,11 @@ Do not commit the final transport selection until the prototype matrix passes on
 
 ## Out of scope and status
 
-No implementation code, dependency, Cargo lockfile change, network request, DNS resolver, URL-fetch endpoint, SSRF claim, or worker/network configuration is included. Approved initial policies remain HTTP port 80 / HTTPS port 443 and direct connections with proxy environment ignored; changes require separate approval. The address table remains a manual IANA-informed snapshot, the resolver/connector are unimplemented, redirects remain unfetched, and public fetching stays disabled.
+No production fetcher, DNS resolver, URL endpoint, SSRF claim, or worker/network configuration is included. Approved initial policies remain HTTP port 80 / HTTPS port 443 and direct connections with proxy environment ignored; changes require separate approval. The address table remains a manual IANA-informed snapshot, DNS-answer outcomes remain non-authorizing, and public fetching stays disabled.
 
-Next approval after this design: implement the isolated local-fixture transport prototype only. Production URL fetching requires separate review and the full ADR 0002 test and egress gates.
+The prototype was attempted with local loopback fixtures but did not pass: ESET returned an HTTP 403 block page, the fixture received no connection, and the reported Reqwest peer alone is not proof of connector correctness. Do not weaken assertions, change ports, or bypass/disable endpoint protection to force a pass. Retry only with authorized narrowly scoped process-to-fixture access or an approved isolated Linux environment. First prove fixture receipt, peer and Host observations, and redirect suppression; then exercise TLS name verification and proxy isolation. If those transport invariants cannot be observed reliably, reject the candidate and revise the design.
+
+A successful prototype would not authorize a production fetcher. Production URL fetching requires separate review and all ADR 0002 deterministic tests plus verified worker egress controls.
 
 ## References
 

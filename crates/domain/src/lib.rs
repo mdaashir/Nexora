@@ -247,7 +247,9 @@ fn is_ipv4_candidate(address: Ipv4Addr) -> bool {
         (0x7f00_0000, 8),  // 127.0.0.0/8, loopback
         (0xa9fe_0000, 16), // 169.254.0.0/16, link local and metadata
         (0xac10_0000, 12), // 172.16.0.0/12, private
-        (0xc000_0000, 24), // 192.0.0.0/24, protocol assignments
+        (0xc000_0000, 29), // 192.0.0.0/29, IETF service continuity
+        (0xc000_0008, 32), // 192.0.0.8/32, IPv4 dummy address
+        (0xc000_00aa, 31), // 192.0.0.170/31, NAT64/DNS64 discovery
         (0xc000_0200, 24), // 192.0.2.0/24, documentation
         (0xc058_6302, 32), // 192.88.99.2/32, deprecated relay anycast
         (0xc0a8_0000, 16), // 192.168.0.0/16, private
@@ -275,16 +277,18 @@ fn is_ipv6_candidate(address: Ipv6Addr) -> bool {
     if address.to_ipv4_mapped().is_some() {
         return false;
     }
-    // Global unicast is currently allocated from 2000::/3. Apply the explicit
-    // special-purpose table below even inside that allocation.
-    if !in_ipv6_prefix(value, 0x2000_0000_0000_0000_0000_0000_0000_0000, 3) {
+    // Global unicast is currently allocated from 2000::/3. The well-known
+    // globally reachable NAT64 prefix 64:ff9b::/96 is an explicit exception.
+    // Apply the special-purpose table to either accepted allocation below.
+    let in_global_unicast = in_ipv6_prefix(value, 0x2000_0000_0000_0000_0000_0000_0000_0000, 3);
+    let in_well_known_nat64 = in_ipv6_prefix(value, 0x0064_ff9b_0000_0000_0000_0000_0000_0000, 96);
+    if !in_global_unicast && !in_well_known_nat64 {
         return false;
     }
     const NON_GLOBAL: &[(u128, u8)] = &[
         (0x0000_0000_0000_0000_0000_0000_0000_0000, 128), // unspecified
         (0x0000_0000_0000_0000_0000_0000_0000_0001, 128), // loopback
         (0x0000_0000_0000_0000_0000_0000_0000_0000, 96),  // IPv4-mapped
-        (0x0064_ff9b_0000_0000_0000_0000_0000_0000, 96),  // well-known NAT64
         (0x0064_ff9b_0001_0000_0000_0000_0000_0000, 48),  // local-use NAT64
         (0x2001_0000_0000_0000_0000_0000_0000_0000, 32),  // Teredo
         (0x2002_0000_0000_0000_0000_0000_0000_0000, 16),  // 6to4
@@ -384,6 +388,9 @@ mod tests {
             "http://169.254.1.1/",
             "http://172.16.0.1/",
             "http://192.0.0.1/",
+            "http://192.0.0.8/",
+            "http://192.0.0.170/",
+            "http://192.0.0.171/",
             "http://192.0.2.1/",
             "http://192.88.99.2/",
             "http://192.168.1.1/",
@@ -397,7 +404,6 @@ mod tests {
             "http://[::1]/",
             "http://[::ffff:192.0.2.1]/",
             "http://[::ffff:8.8.8.8]/",
-            "http://[64:ff9b::808:808]/",
             "http://[64:ff9b:1::1]/",
             "http://[2001:0::1]/",
             "http://[2002:0808:0808::]/",
@@ -419,6 +425,18 @@ mod tests {
         let policy = FetchPolicy::new();
         for (input, address) in [
             ("https://8.8.8.8/", IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))),
+            (
+                "https://192.0.0.9/",
+                IpAddr::V4(Ipv4Addr::new(192, 0, 0, 9)),
+            ),
+            (
+                "https://192.0.0.10/",
+                IpAddr::V4(Ipv4Addr::new(192, 0, 0, 10)),
+            ),
+            (
+                "https://[64:ff9b::808:808]/",
+                IpAddr::V6("64:ff9b::808:808".parse().unwrap()),
+            ),
             (
                 "https://[2606:4700:4700::1111]/",
                 IpAddr::V6("2606:4700:4700::1111".parse().unwrap()),

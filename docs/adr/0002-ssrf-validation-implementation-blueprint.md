@@ -35,9 +35,11 @@ Maintain an explicit, reviewed IPv4/IPv6 special-purpose table tied to IANA regi
 
 For DNS names, query both A and AAAA through an injected resolver, apply bounded answer counts/time and reject if any answer is forbidden. Select an approved address only after all answers are checked. Connect to that exact address, retain the original hostname for TLS SNI, certificate verification and HTTP Host/authority, and inspect the connected peer address before sending application data. Do not fall back to ordinary hostname resolution on connection failure. Decide IPv4/IPv6 selection and retries explicitly without weakening checks.
 
-## Proxy and worker boundary
+## Port, proxy and worker boundary
 
-The initial approved deployment posture should be direct connections with explicit no-proxy behavior. Clear or ignore upper- and lowercase `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`; test the chosen library's precedence. If deployment requires a proxy, it needs a separate policy-aware connector that performs destination resolution/classification and pinning at the enforcement point and prevents proxy-side re-resolution to a forbidden peer. Never assume setting the URL resolver alone pins a socket or constrains an HTTP proxy.
+**Approved initial port policy:** permit only HTTP port 80 and HTTPS port 443. Reject any other explicit port before resolution or connection. This is a product security policy, not a property inferred from a URL library. Any future port expansion requires separate threat review and tests.
+
+**Approved initial route:** direct outbound connections only. Ignore/disable proxy configuration from the environment; clear or test upper- and lowercase `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY`, including library-specific precedence. The initial implementation must not silently use a system proxy. If deployment later requires a proxy, it needs a separate reviewed, policy-aware connector that validates and pins the destination at the enforcement point and prevents proxy-side re-resolution to a forbidden peer. Never assume setting the URL resolver alone pins a socket or constrains an HTTP proxy.
 
 Workers must enforce a default-deny egress policy independently of application checks: deny loopback, RFC1918, IPv6 unique-local, link-local, metadata, host/service subnets and other non-public ranges for IPv4/IPv6; allow only explicitly required DNS and destination egress through a documented boundary. Revalidate the policy against actual worker routing, NAT, proxy, IPv6 and DNS setup. No deployment/network policy currently exists; do not claim this defense in depth is present.
 
@@ -68,13 +70,13 @@ Fixtures must bind only to test-controlled loopback sockets and inject DNS answe
 
 ## Implementation phases and blocking questions
 
-1. **No-fetch preparation:** add or refine only pure address policy plus deterministic tests, if separately approved. It still must not be called SSRF-safe or used to authorize network access without an approved connector.
+1. **No-fetch preparation (approved port/route decisions):** add a pure `FetchPolicy` that applies the 80/443 scheme-port pair, classifies literal IPv4/IPv6 addresses against the reviewed special-address snapshot, and returns `RequiresDnsValidation` for hostnames. A passing literal is only a `LiteralAddressCandidate`, never an authorized destination. Add deterministic boundary tests. It must not perform DNS or network I/O, or be used to authorize a connection before a pinned connector exists. Direct-only routing means the later client must demonstrably ignore proxy environment configuration; this pure policy alone cannot enforce that property.
 2. **Transport decision:** compare stable Rust/Tokio HTTP stacks for fixed-IP connection, TLS server-name preservation, peer-address observability, disabled redirects, disabled ambient proxy, streaming limits, platform support, MSRV and licenses. Prototype with local fixtures and lock versions. Verify the exact APIs and integration; do not infer pinning from resolver overrides.
 3. **Fetch-service implementation:** only after a separately reviewed architecture approval, place the resolver/connector/fetcher at the API or worker boundary and add the full deterministic matrix.
 4. **Egress gate:** configure an authorized disposable worker/network with default-deny policy and verify IPv4, IPv6, redirects, proxies and metadata targets cannot escape the boundary.
 5. **Enablement gate:** keep public URL fetching disabled until all code tests and worker egress tests pass, budgets are startup-validated, logging is redacted, and an operator runbook exists.
 
-Open choices requiring review before phase 3: concrete HTTP client/connector stack; public-address/IANA registry update procedure and accepted port policy; whether proxies are forbidden or supplied by a policy-aware gateway; worker network platform/ownership; metadata content types, redirect budget and response limits; storage/redaction and data-retention policy. Record measured limits and deployment details; do not invent defaults or claim public readiness.
+The initial 80/443-only port policy and direct-only route were approved by the author on 2026-12-02. Open choices requiring review before phase 3 remain: concrete HTTP client/connector stack; public-address/IANA registry update procedure; worker network platform/ownership and egress enforcement; metadata content types, redirect budget and response limits; storage/redaction and data-retention policy. Any proxy support or port expansion requires separate threat review and approval. Record measured limits and deployment details; do not invent defaults or claim public readiness.
 
 ## Consequences
 

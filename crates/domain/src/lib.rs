@@ -85,9 +85,111 @@ fn has_no_credentials(url: &Url) -> bool {
     url.username().is_empty() && url.password().is_none()
 }
 
+/// A syntactically valid absolute HTTP(S) URL submitted as untrusted input.
+///
+/// This parser rejects unsupported URL syntax and credentials, and preserves the
+/// parsed URL. It does not resolve DNS, classify destination IP addresses, pin a
+/// connection, validate redirects, or establish SSRF safety.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubmittedHttpUrl(Url);
+
+/// Reasons a submitted URL is rejected by the syntax-only HTTP URL parser.
+#[derive(Debug, Error)]
+pub enum SubmittedHttpUrlError {
+    /// The input could not be parsed as an absolute URL.
+    #[error("invalid absolute URL: {0}")]
+    Parse(#[from] url::ParseError),
+    /// The URL scheme is not HTTP or HTTPS.
+    #[error("only absolute HTTP(S) URLs are accepted")]
+    UnsupportedScheme,
+    /// URL userinfo is rejected to avoid accepting embedded credentials.
+    #[error("credentials in URLs are not accepted")]
+    Credentials,
+    /// Ambiguous or missing HTTP authority syntax is rejected rather than normalized.
+    #[error("HTTP(S) URLs must use an explicit, non-empty authority")]
+    MalformedAuthority,
+}
+
+impl TryFrom<&str> for SubmittedHttpUrl {
+    type Error = SubmittedHttpUrlError;
+
+    fn try_from(raw: &str) -> Result<Self, Self::Error> {
+        // Reject parser-recoverable forms such as `https:///host` before WHATWG
+        // normalization silently turns them into a different absolute URL.
+        if has_ambiguous_http_authority(raw) {
+            return Err(SubmittedHttpUrlError::MalformedAuthority);
+        }
+        let url = Url::parse(raw)?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(SubmittedHttpUrlError::UnsupportedScheme);
+        }
+        if !has_no_credentials(&url) {
+            return Err(SubmittedHttpUrlError::Credentials);
+        }
+        Ok(Self(url))
+    }
+}
+
+fn has_ambiguous_http_authority(raw: &str) -> bool {
+    let Some((scheme, rest)) = raw.split_once(':') else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let Some(authority_and_path) = rest.strip_prefix("//") else {
+        return true;
+    };
+    matches!(
+        authority_and_path.as_bytes().first(),
+        None | Some(b'/') | Some(b'?') | Some(b'#')
+    )
+}
+
+impl SubmittedHttpUrl {
+    /// Return the parsed URL without rewriting its meaningful path or query order.
+    pub fn as_url(&self) -> &Url {
+        &self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submitted_http_url_preserves_path_query_order_and_fragment() {
+        for input in [
+            "https://example.test/a%2Fb?z=2&a=1#section",
+            "http://192.168.1.2:8080/private",
+            "https://[::1]/loopback",
+        ] {
+            let parsed = SubmittedHttpUrl::try_from(input).unwrap();
+            assert_eq!(parsed.as_url().as_str(), input);
+        }
+    }
+
+    #[test]
+    fn submitted_http_url_rejects_relative_unsafe_and_credentialed_inputs() {
+        for input in [
+            "/relative/path",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "ftp://example.test/file",
+            "http://user@example.test/",
+            "https://:password@example.test/",
+            "https://user:password@example.test/",
+        ] {
+            assert!(SubmittedHttpUrl::try_from(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn submitted_http_url_requires_an_absolute_http_authority() {
+        for input in ["", "http:", "https:///missing-host", "http://[::1"] {
+            assert!(SubmittedHttpUrl::try_from(input).is_err(), "{input}");
+        }
+    }
 
     #[test]
     fn manifest_preserves_path_query_and_fragment() {

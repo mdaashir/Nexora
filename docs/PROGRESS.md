@@ -124,6 +124,8 @@ Tests exercise scheme/port pairing, special-range boundaries, numeric IPv4 spell
 
 ## Pinned transport selection — proposed prototype, no network implementation
 
+PR #24 contains the proposed local-fixture transport prototype plan. During publication, a branch-name mix-up also created the remote ref `docs/transport-proof-requirements` at the unchanged `main` commit `80ad28b`; `main` itself was not changed. Delete that redundant remote ref after reviewing PR #24.
+
 After ADR #21 was merged, the exact Reqwest 0.12.28 source/API was inspected locally: it offers redirect policy, `no_proxy`, resolver overrides, a custom DNS resolver, and a connector layer; its rustls connection path derives SNI/server-name from the request URI while connecting via a separate connector. These API observations do **not** prove that the configured DNS override alone pins the actual socket, preserves all wire-level properties, or prevents proxy bypass. HTTPS docs/source verification was partly unavailable due TLS/registry network failures, so the transport is not selected.
 
 Proposed next task: a disposable local-fixture prototype (ADR 0003) to test the exact locked connector path, TLS name/HTTP authority, peer address, redirects disabled, and ignored proxy environment, with no public URL endpoint or metadata fetcher. No network client was added or run. Production fetching remains disabled until that prototype, full DNS-rebinding/redirect/resource tests, and real worker egress controls pass.

@@ -10,6 +10,8 @@ Current blocker and host prerequisites are tracked in [PROGRESS.md](PROGRESS.md)
 
 ## Future public URL validation gate (P0)
 
+The design decision and required implementation/test gates are recorded in [ADR 0001](adr/0001-ssrf-safe-url-validation.md).
+
 There is currently no hosted URL validator or outbound metadata fetcher. `FixtureUrl` deliberately accepts only the compile-time loopback fixture; it is not a public-input policy and must never be reused to fetch user-supplied URLs. `SubmittedHttpUrl` is a syntax-only domain parser: it accepts absolute HTTP(S) URLs without userinfo and preserves the parsed URL. It deliberately accepts private and loopback IP literals because it performs no destination classification. Do not use it to authorize a network connection or claim SSRF protection. Adding a parser-only allowlist is insufficient to claim SSRF protection.
 
 Before any server-side request, define a typed validated destination/connection plan. Accept only absolute HTTP(S), reject credentials, malformed/ambiguous host encodings and unsafe ports, and normalize without rewriting meaningful path/query order. Parse IPv4 and IPv6 literals and classify all non-global, reserved, loopback, private, link-local, multicast, unspecified, documentation and IPv4-mapped IPv6 forms as denied; include cloud metadata endpoints. For names, resolve all A/AAAA answers through an injected resolver, reject if any answer is non-public, choose only an approved address, and connect to that exact IP while retaining the original hostname for TLS SNI, certificate verification and HTTP authority. Do not let proxy variables or a custom proxy route around address pinning; explicitly disable proxies or implement and validate a policy-aware proxy.

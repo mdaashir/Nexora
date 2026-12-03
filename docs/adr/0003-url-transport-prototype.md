@@ -51,6 +51,8 @@ Rustfmt passed. Standalone Clippy could not run because the Rust Docker image la
 
 Retry any extended transport tests only with the approved isolation. First verify fixture receipt, peer and Host observations, redirect suppression, TLS name verification, and proxy isolation. If those transport invariants cannot be observed reliably, reject the candidate and revise the design. Do not weaken assertions, change ports, or bypass/disable endpoint protection to force a pass.
 
+Additional offline loopback TLS negative tests verify that a certificate for the wrong hostname and a certificate from an untrusted local authority are rejected. The fixture records the accepted loopback TCP peer, confirms the TLS handshake did not complete, and observes no HTTP headers or request target. These tests cover only the two local certificate rejection cases and do not exercise expiry, revocation, redirects to rejected origins, or external routing.
+
 A successful prototype would not authorize a production fetcher. Production URL fetching requires separate review and all ADR 0002 deterministic tests plus verified worker egress controls.
 
 ## References

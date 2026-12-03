@@ -66,6 +66,9 @@ impl reqwest::dns::Resolve for FixedResolver {
 #[cfg(test)]
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 struct Observation {
+    accepted_local_addrs: Vec<SocketAddr>,
+    accepted_client_peers: Vec<SocketAddr>,
+    tls_handshakes: Vec<bool>,
     local_addrs: Vec<SocketAddr>,
     client_peers: Vec<SocketAddr>,
     hosts: Vec<String>,
@@ -101,9 +104,17 @@ impl Fixture {
             let Ok(local_addr) = stream.local_addr() else {
                 return;
             };
+            if let Ok(mut observed) = observed.lock() {
+                observed.accepted_local_addrs.push(local_addr);
+                observed.accepted_client_peers.push(client_peer);
+            }
             if let Some(tls_config) = tls {
                 let acceptor = TlsAcceptor::from(tls_config);
-                let Ok(mut stream) = acceptor.accept(stream).await else {
+                let stream = acceptor.accept(stream).await;
+                if let Ok(mut observed) = observed.lock() {
+                    observed.tls_handshakes.push(stream.is_ok());
+                }
+                let Ok(mut stream) = stream else {
                     return;
                 };
                 respond(&mut stream, local_addr, client_peer, response, &observed).await;
@@ -225,9 +236,9 @@ fn client_for(
 }
 
 #[cfg(test)]
-fn fixture_tls() -> Result<(Arc<ServerConfig>, RootCertStore), String> {
-    let identity = generate_simple_self_signed(vec![HOST.to_owned()])
-        .map_err(|error| format!("generate local test identity: {error}"))?;
+fn server_identity(host: &str) -> Result<(Arc<ServerConfig>, CertificateDer<'static>), String> {
+    let identity = generate_simple_self_signed(vec![host.to_owned()])
+        .map_err(|error| format!("generate local {host} test identity: {error}"))?;
     let certificate = CertificateDer::from(identity.cert.der().clone());
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(identity.key_pair.serialize_der()));
     let server = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
@@ -236,11 +247,26 @@ fn fixture_tls() -> Result<(Arc<ServerConfig>, RootCertStore), String> {
         .with_no_client_auth()
         .with_single_cert(vec![certificate.clone()], key)
         .map_err(|error| format!("configure local TLS fixture: {error}"))?;
+    Ok((Arc::new(server), certificate))
+}
+
+#[cfg(test)]
+fn fixture_tls() -> Result<(Arc<ServerConfig>, RootCertStore), String> {
+    let (server, certificate) = server_identity(HOST)?;
     let mut roots = RootCertStore::empty();
     roots
         .add(certificate)
         .map_err(|error| format!("trust local TLS identity: {error}"))?;
-    Ok((Arc::new(server), roots))
+    Ok((server, roots))
+}
+
+#[cfg(test)]
+fn trust_certificates(certs: impl IntoIterator<Item = CertificateDer<'static>>) -> RootCertStore {
+    let mut roots = RootCertStore::empty();
+    for certificate in certs {
+        roots.add(certificate).expect("add local test root");
+    }
+    roots
 }
 
 #[cfg(test)]
@@ -403,4 +429,91 @@ async fn tls_uses_original_hostname_when_tcp_resolves_to_pinned_loopback() {
     assert!(observed.client_peers[0].ip().is_loopback());
     assert_eq!(observed.hosts, vec![HOST.to_owned()]);
     assert_eq!(observed.targets, vec!["/tls-probe"]);
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_rejects_certificate_for_wrong_hostname_before_http_request() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (server, wrong_host_cert) = server_identity("wrong-probe.test")
+        .unwrap_or_else(|error| panic!("build wrong-host TLS fixture: {error}"));
+    let roots = trust_certificates([wrong_host_cert]);
+    let fixture = Fixture::start(
+        TLS_FIXTURE_PORT,
+        Some(server),
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+    )
+    .await
+    .expect("bind wrong-host TLS fixture");
+    let expected_peer = fixture.addr;
+    let (resolver, resolve_calls) = resolver_for(expected_peer);
+    let client = client_for(resolver, Some(roots)).expect("build wrong-host test client");
+    let result = client
+        .get(format!("https://{HOST}:{TLS_FIXTURE_PORT}/wrong-host"))
+        .send()
+        .await;
+    assert!(result.is_err(), "wrong-host certificate must be rejected");
+    assert_eq!(resolve_calls.load(Ordering::SeqCst), 1);
+    let observed = fixture.finish().await.expect("join wrong-host TLS fixture");
+    assert_eq!(observed.accepted_local_addrs, vec![expected_peer]);
+    assert_eq!(observed.accepted_client_peers.len(), 1);
+    assert!(observed.accepted_client_peers[0].ip().is_loopback());
+    assert_eq!(observed.tls_handshakes, vec![false]);
+    assert!(observed.local_addrs.is_empty());
+    assert!(
+        observed.hosts.is_empty(),
+        "TLS rejection must happen before HTTP request"
+    );
+    assert!(
+        observed.targets.is_empty(),
+        "HTTP request must not reach fixture"
+    );
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_rejects_certificate_from_untrusted_local_authority_before_http_request() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (server, server_cert) =
+        server_identity(HOST).unwrap_or_else(|error| panic!("build TLS fixture identity: {error}"));
+    let (_untrusted_authority, untrusted_cert) = server_identity("untrusted-authority.test")
+        .unwrap_or_else(|error| panic!("build untrusted test authority: {error}"));
+    let roots = trust_certificates([untrusted_cert]);
+    let fixture = Fixture::start(
+        TLS_FIXTURE_PORT,
+        Some(server),
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+    )
+    .await
+    .expect("bind untrusted-certificate TLS fixture");
+    let expected_peer = fixture.addr;
+    let (resolver, resolve_calls) = resolver_for(expected_peer);
+    let client = client_for(resolver, Some(roots)).expect("build untrusted-root test client");
+    let result = client
+        .get(format!("https://{HOST}:{TLS_FIXTURE_PORT}/untrusted-root"))
+        .send()
+        .await;
+    assert!(result.is_err(), "untrusted certificate must be rejected");
+    assert_eq!(resolve_calls.load(Ordering::SeqCst), 1);
+    let observed = fixture.finish().await.expect("join untrusted TLS fixture");
+    assert_eq!(observed.accepted_local_addrs, vec![expected_peer]);
+    assert_eq!(observed.accepted_client_peers.len(), 1);
+    assert!(observed.accepted_client_peers[0].ip().is_loopback());
+    assert_eq!(observed.tls_handshakes, vec![false]);
+    assert!(observed.local_addrs.is_empty());
+    assert!(
+        observed.hosts.is_empty(),
+        "TLS rejection must happen before HTTP request"
+    );
+    assert!(
+        observed.targets.is_empty(),
+        "HTTP request must not reach fixture"
+    );
+    assert!(!server_cert.is_empty());
 }

@@ -1,3 +1,4 @@
 /target/
+/tests/transport-prototype/target/
 /apps/runtime/src-tauri/gen/
 __pycache__/

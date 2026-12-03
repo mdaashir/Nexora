@@ -1,0 +1,360 @@
+//! Disposable local-only probes for Reqwest DNS overrides and redirects.
+//!
+//! This prototype is not a production fetcher and does not authorize public URLs.
+
+#[cfg(test)]
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+#[cfg(test)]
+use rcgen::generate_simple_self_signed;
+#[cfg(test)]
+use reqwest::{Client, redirect::Policy};
+#[cfg(test)]
+use rustls::crypto::ring;
+#[cfg(test)]
+use rustls::{RootCertStore, ServerConfig};
+#[cfg(test)]
+use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+#[cfg(test)]
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
+#[cfg(test)]
+use tokio_rustls::TlsAcceptor;
+
+#[cfg(test)]
+const HOST: &str = "pin-probe.test";
+#[cfg(test)]
+const FIXTURE_IP: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+#[cfg(test)]
+const FIXTURE_PORT: u16 = 80;
+#[cfg(test)]
+const MAX_REQUEST_BYTES: usize = 8192;
+#[cfg(test)]
+static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+#[cfg(test)]
+struct FixedResolver {
+    answers: Vec<SocketAddr>,
+    calls: Arc<AtomicUsize>,
+}
+
+#[cfg(test)]
+impl reqwest::dns::Resolve for FixedResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let answers = if name.as_str() == HOST {
+            self.answers.clone()
+        } else {
+            Vec::new()
+        };
+        Box::pin(std::future::ready(Ok(
+            Box::new(answers.into_iter()) as reqwest::dns::Addrs
+        )))
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+struct Observation {
+    local_addrs: Vec<SocketAddr>,
+    client_peers: Vec<SocketAddr>,
+    hosts: Vec<String>,
+    targets: Vec<String>,
+}
+
+#[cfg(test)]
+struct Fixture {
+    addr: SocketAddr,
+    observation: Arc<Mutex<Observation>>,
+    worker: Option<tokio::task::JoinHandle<()>>,
+}
+
+#[cfg(test)]
+impl Fixture {
+    async fn start(
+        tls: Option<Arc<ServerConfig>>,
+        response: &'static [u8],
+    ) -> Result<Self, String> {
+        let listener = TcpListener::bind((FIXTURE_IP, FIXTURE_PORT))
+            .await
+            .map_err(|error| format!("bind fixture at {FIXTURE_IP}:{FIXTURE_PORT}: {error}"))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|error| format!("read fixture address: {error}"))?;
+        let observation = Arc::new(Mutex::new(Observation::default()));
+        let observed = Arc::clone(&observation);
+        let worker = tokio::spawn(async move {
+            let Ok((mut stream, client_peer)) = listener.accept().await else {
+                return;
+            };
+            let Ok(local_addr) = stream.local_addr() else {
+                return;
+            };
+            if let Some(tls_config) = tls {
+                let acceptor = TlsAcceptor::from(tls_config);
+                let Ok(mut stream) = acceptor.accept(stream).await else {
+                    return;
+                };
+                respond(&mut stream, local_addr, client_peer, response, &observed).await;
+            } else {
+                respond(&mut stream, local_addr, client_peer, response, &observed).await;
+            }
+        });
+        Ok(Self {
+            addr,
+            observation,
+            worker: Some(worker),
+        })
+    }
+
+    fn observation(&self) -> Result<Observation, String> {
+        self.observation
+            .lock()
+            .map(|observation| observation.clone())
+            .map_err(|_| "fixture observation poisoned".into())
+    }
+
+    async fn finish(mut self) -> Result<Observation, String> {
+        let worker = self
+            .worker
+            .take()
+            .ok_or_else(|| "fixture worker already joined".to_owned())?;
+        tokio::time::timeout(Duration::from_secs(3), worker)
+            .await
+            .map_err(|_| "fixture did not finish in time".to_owned())?
+            .map_err(|error| format!("fixture task failed: {error}"))?;
+        self.observation()
+    }
+}
+
+#[cfg(test)]
+async fn respond<S: AsyncReadExt + AsyncWriteExt + Unpin>(
+    stream: &mut S,
+    local_addr: SocketAddr,
+    client_peer: SocketAddr,
+    response: &[u8],
+    observation: &Arc<Mutex<Observation>>,
+) {
+    let mut request = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    loop {
+        let Ok(count) = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut chunk)).await
+        else {
+            return;
+        };
+        let Ok(count) = count else { return };
+        if count == 0 {
+            return;
+        }
+        request.extend_from_slice(&chunk[..count]);
+        if request.windows(4).any(|window| window == b"\r\n\r\n") {
+            break;
+        }
+        if request.len() > MAX_REQUEST_BYTES {
+            return;
+        }
+    }
+
+    let request = String::from_utf8_lossy(&request);
+    let mut lines = request.lines();
+    let target = lines
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .map(str::to_owned);
+    let host = lines.find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("host")
+            .then(|| value.trim().to_owned())
+    });
+    if let Ok(mut observed) = observation.lock() {
+        observed.local_addrs.push(local_addr);
+        observed.client_peers.push(client_peer);
+        if let Some(host) = host {
+            observed.hosts.push(host);
+        }
+        if let Some(target) = target {
+            observed.targets.push(target);
+        }
+    }
+    let _ = stream.write_all(response).await;
+}
+
+#[cfg(test)]
+fn resolver_for(addr: SocketAddr) -> (Arc<dyn reqwest::dns::Resolve>, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    (
+        Arc::new(FixedResolver {
+            answers: vec![addr],
+            calls: Arc::clone(&calls),
+        }),
+        calls,
+    )
+}
+
+#[cfg(test)]
+fn client_for(
+    resolver: Arc<dyn reqwest::dns::Resolve>,
+    roots: Option<RootCertStore>,
+) -> Result<Client, reqwest::Error> {
+    let mut builder = Client::builder()
+        .dns_resolver2(resolver)
+        .no_proxy()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(4));
+    if let Some(roots) = roots {
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("ring provider supports safe TLS protocol versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        builder = builder.use_preconfigured_tls(tls);
+    }
+    builder.build()
+}
+
+#[cfg(test)]
+fn fixture_tls() -> Result<(Arc<ServerConfig>, RootCertStore), String> {
+    let identity = generate_simple_self_signed(vec![HOST.to_owned()])
+        .map_err(|error| format!("generate local test identity: {error}"))?;
+    let certificate = CertificateDer::from(identity.cert.der().clone());
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(identity.key_pair.serialize_der()));
+    let server = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|error| format!("select safe local TLS protocol versions: {error}"))?
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.clone()], key)
+        .map_err(|error| format!("configure local TLS fixture: {error}"))?;
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(certificate)
+        .map_err(|error| format!("trust local TLS identity: {error}"))?;
+    Ok((Arc::new(server), roots))
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread")]
+async fn resolver_override_reaches_loopback_peer_and_preserves_http_authority() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+    let fixture = Fixture::start(None, response)
+        .await
+        .unwrap_or_else(|error| panic!("local fixture setup failed: {error}"));
+    let expected_peer = fixture.addr;
+    let (resolver, resolve_calls) = resolver_for(expected_peer);
+    let client = client_for(resolver, None).expect("build local-only Reqwest client");
+    let url = format!("http://{HOST}:{FIXTURE_PORT}/pinned?b=2&a=1");
+    let reply = client
+        .get(url)
+        .send()
+        .await
+        .unwrap_or_else(|error| panic!("send to local fixture failed: {error}"));
+    let status = reply.status();
+    let peer = reply.remote_addr();
+    let body = reply.text().await.expect("read loopback response");
+    let observed = fixture
+        .finish()
+        .await
+        .unwrap_or_else(|error| panic!("read fixture observation: {error}"));
+
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(peer, Some(expected_peer));
+    assert_eq!(body, "ok");
+    assert_eq!(resolve_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(observed.local_addrs, vec![expected_peer]);
+    assert_eq!(observed.client_peers.len(), 1);
+    assert!(observed.client_peers[0].ip().is_loopback());
+    assert_eq!(observed.hosts, vec![HOST.to_owned()]);
+    assert_eq!(observed.targets, vec!["/pinned?b=2&a=1"]);
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread")]
+async fn redirect_policy_none_returns_fixture_redirect_without_following() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let response = b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let fixture = Fixture::start(None, response)
+        .await
+        .unwrap_or_else(|error| panic!("local fixture setup failed: {error}"));
+    let expected_peer = fixture.addr;
+    let (resolver, resolve_calls) = resolver_for(expected_peer);
+    let client = client_for(resolver, None).expect("build local-only Reqwest client");
+    let url = format!("http://{HOST}:{FIXTURE_PORT}/redirect");
+    let reply = client
+        .get(url)
+        .send()
+        .await
+        .unwrap_or_else(|error| panic!("send to local redirect fixture: {error}"));
+    let status = reply.status();
+    let peer = reply.remote_addr();
+    let _body = reply.text().await.expect("read redirect response");
+    let observed = fixture
+        .finish()
+        .await
+        .unwrap_or_else(|error| panic!("read fixture observation: {error}"));
+
+    assert_eq!(status, reqwest::StatusCode::FOUND);
+    assert_eq!(peer, Some(expected_peer));
+    assert_eq!(resolve_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(observed.local_addrs, vec![expected_peer]);
+    assert_eq!(observed.client_peers.len(), 1);
+    assert!(observed.client_peers[0].ip().is_loopback());
+    assert_eq!(observed.hosts, vec![HOST.to_owned()]);
+    assert_eq!(observed.targets, vec!["/redirect"]);
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread")]
+async fn tls_uses_original_hostname_when_tcp_resolves_to_pinned_loopback() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (server_tls, roots) =
+        fixture_tls().unwrap_or_else(|error| panic!("build local TLS fixture: {error}"));
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+    let fixture = Fixture::start(Some(server_tls), response)
+        .await
+        .unwrap_or_else(|error| panic!("start local TLS fixture: {error}"));
+    let expected_peer = fixture.addr;
+    let (resolver, resolve_calls) = resolver_for(expected_peer);
+    let client = client_for(resolver, Some(roots)).expect("build pinned TLS client");
+    let url = format!("https://{HOST}:{FIXTURE_PORT}/tls-probe");
+    let reply = client
+        .get(url)
+        .send()
+        .await
+        .unwrap_or_else(|error| panic!("TLS request to local fixture: {error}"));
+
+    let status = reply.status();
+    let peer = reply.remote_addr();
+    let body = reply.text().await.expect("read local TLS response");
+    let observed = fixture
+        .finish()
+        .await
+        .unwrap_or_else(|error| panic!("read TLS fixture observation: {error}"));
+
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(peer, Some(expected_peer));
+    assert_eq!(body, "ok");
+    assert_eq!(resolve_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(observed.local_addrs, vec![expected_peer]);
+    assert_eq!(observed.client_peers.len(), 1);
+    assert!(observed.client_peers[0].ip().is_loopback());
+    assert_eq!(observed.hosts, vec![format!("{HOST}:{FIXTURE_PORT}")]);
+    assert_eq!(observed.targets, vec!["/tls-probe"]);
+}

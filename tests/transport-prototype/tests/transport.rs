@@ -30,16 +30,18 @@ use tokio::{
 #[cfg(test)]
 use tokio_rustls::TlsAcceptor;
 
-#[cfg(test)]
 const HOST: &str = "pin-probe.test";
 #[cfg(test)]
 const FIXTURE_IP: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
 #[cfg(test)]
 const FIXTURE_PORT: u16 = 80;
 #[cfg(test)]
+const TLS_FIXTURE_PORT: u16 = 443;
+#[cfg(test)]
 const MAX_REQUEST_BYTES: usize = 8192;
 #[cfg(test)]
 static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
 #[cfg(test)]
 struct FixedResolver {
     answers: Vec<SocketAddr>,
@@ -80,12 +82,13 @@ struct Fixture {
 #[cfg(test)]
 impl Fixture {
     async fn start(
+        port: u16,
         tls: Option<Arc<ServerConfig>>,
         response: &'static [u8],
     ) -> Result<Self, String> {
-        let listener = TcpListener::bind((FIXTURE_IP, FIXTURE_PORT))
+        let listener = TcpListener::bind((FIXTURE_IP, port))
             .await
-            .map_err(|error| format!("bind fixture at {FIXTURE_IP}:{FIXTURE_PORT}: {error}"))?;
+            .map_err(|error| format!("bind fixture at {FIXTURE_IP}:{port}: {error}"))?;
         let addr = listener
             .local_addr()
             .map_err(|error| format!("read fixture address: {error}"))?;
@@ -242,13 +245,56 @@ fn fixture_tls() -> Result<(Arc<ServerConfig>, RootCertStore), String> {
 
 #[cfg(test)]
 #[tokio::test(flavor = "multi_thread")]
+async fn no_proxy_clears_explicit_proxy_configuration() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+    let fixture = Fixture::start(FIXTURE_PORT, None, response)
+        .await
+        .expect("bind loopback-only proxy test fixture");
+    let expected_peer = fixture.addr;
+    assert!(expected_peer.ip().is_loopback());
+    assert_eq!(expected_peer.port(), FIXTURE_PORT);
+    let (resolver, resolve_calls) = resolver_for(expected_peer);
+    let client = Client::builder()
+        .proxy(reqwest::Proxy::all("http://127.0.0.1:9").expect("proxy URL"))
+        .dns_resolver2(resolver)
+        .no_proxy()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(4))
+        .build()
+        .expect("build client with explicit proxy cleared");
+    let destination = format!("http://{HOST}:{FIXTURE_PORT}/proxy-test");
+    let response = client
+        .get(destination)
+        .send()
+        .await
+        .expect("no_proxy must route only to the loopback fixture");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    assert_eq!(response.remote_addr(), Some(expected_peer));
+    assert_eq!(
+        response.text().await.expect("read local fixture response"),
+        "ok"
+    );
+    assert_eq!(resolve_calls.load(Ordering::SeqCst), 1);
+    let observed = fixture.finish().await.expect("join loopback fixture");
+    assert_eq!(observed.local_addrs, vec![expected_peer]);
+    assert_eq!(observed.hosts, vec![HOST.to_owned()]);
+    assert_eq!(observed.targets, vec!["/proxy-test"]);
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread")]
 async fn resolver_override_reaches_loopback_peer_and_preserves_http_authority() {
     let _guard = TEST_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-    let fixture = Fixture::start(None, response)
+    let fixture = Fixture::start(FIXTURE_PORT, None, response)
         .await
         .unwrap_or_else(|error| panic!("local fixture setup failed: {error}"));
     let expected_peer = fixture.addr;
@@ -287,7 +333,7 @@ async fn redirect_policy_none_returns_fixture_redirect_without_following() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let response = b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    let fixture = Fixture::start(None, response)
+    let fixture = Fixture::start(FIXTURE_PORT, None, response)
         .await
         .unwrap_or_else(|error| panic!("local fixture setup failed: {error}"));
     let expected_peer = fixture.addr;
@@ -327,13 +373,13 @@ async fn tls_uses_original_hostname_when_tcp_resolves_to_pinned_loopback() {
     let (server_tls, roots) =
         fixture_tls().unwrap_or_else(|error| panic!("build local TLS fixture: {error}"));
     let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-    let fixture = Fixture::start(Some(server_tls), response)
+    let fixture = Fixture::start(TLS_FIXTURE_PORT, Some(server_tls), response)
         .await
         .unwrap_or_else(|error| panic!("start local TLS fixture: {error}"));
     let expected_peer = fixture.addr;
     let (resolver, resolve_calls) = resolver_for(expected_peer);
     let client = client_for(resolver, Some(roots)).expect("build pinned TLS client");
-    let url = format!("https://{HOST}:{FIXTURE_PORT}/tls-probe");
+    let url = format!("https://{HOST}:{TLS_FIXTURE_PORT}/tls-probe");
     let reply = client
         .get(url)
         .send()
@@ -355,6 +401,6 @@ async fn tls_uses_original_hostname_when_tcp_resolves_to_pinned_loopback() {
     assert_eq!(observed.local_addrs, vec![expected_peer]);
     assert_eq!(observed.client_peers.len(), 1);
     assert!(observed.client_peers[0].ip().is_loopback());
-    assert_eq!(observed.hosts, vec![format!("{HOST}:{FIXTURE_PORT}")]);
+    assert_eq!(observed.hosts, vec![HOST.to_owned()]);
     assert_eq!(observed.targets, vec!["/tls-probe"]);
 }

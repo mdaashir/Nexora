@@ -18,19 +18,22 @@ There is no API or worker crate in the current workspace. The only Tauri runtime
 | Hyper 1 + hyper-util legacy client + custom connector + rustls | Public `Service<Uri>` connector can own name-to-address selection and return a wrapped `TcpStream`; a connector could inspect `peer_addr()` before returning success to the client | The pinned hyper-util `Connection::connected()` hook returns metadata after connector success; it is not itself a rejection hook. Hyper 1.6.0 source is not cached in this environment; other cached Hyper versions were not substituted, so the exact ordering relative to request-body writes remains unverified. A prototype must demonstrate peer rejection before HTTP bytes, TLS identity, pooling/origin isolation, cancellation/timeouts, streaming, redirect suppression and proxy absence. Higher integration/maintenance cost. |
 | Maintained custom Reqwest fork or upstream API | Could preserve Reqwest ergonomics and expose an explicit pre-send peer-verification hook | Fork maintenance or upstream acceptance is uncertain; no dependency or security claim until API, release, MSRV and license are verified. |
 
-## Proposed boundary for evaluation
+## Proposed prototype boundary (design only)
 
 Evaluate a small **server-side validation transport module**, outside Tauri and outside any untrusted WebView. Its API should accept only a private, unforgeable `AuthorizedEndpoint` produced by the resolver/address-policy phase. The value binds the normalized URL, original hostname, approved `SocketAddr`, scheme/port and address-policy version. It must not be constructible from `SubmittedHttpUrl` alone.
 
-For the Hyper candidate, the connector sequence is:
+For a test-only Hyper candidate, prototype the low-level `hyper::client::conn` sequence rather than beginning with hyper-util's pooled legacy client:
 
 1. Parse the origin from the authorized URL and require its host/port to match the bound hostname and approved port.
 2. Open TCP only to the exact approved `SocketAddr`; never resolve or reconnect by hostname and never use an environment/system proxy.
-3. Read the connected stream's `peer_addr()` and require exact equality with the approved `SocketAddr` **before** returning a connection to Hyper.
-4. For HTTPS, perform rustls TLS using the original hostname for SNI and certificate verification while using the already peer-checked TCP stream. Reject invalid, wrong-host, expired or untrusted certificates; do not offer a disable-verification option.
-5. Preserve the original hostname as HTTP `Host`/`:authority`; partition the connection pool by scheme, hostname, port and approved peer so a connection authorized for one origin/peer cannot be reused for another.
-6. Apply bounded DNS/connect/TLS/read/total deadlines and cancellation. Disable automatic redirects; the higher-level validator must authorize each redirect hop and supply a fresh `AuthorizedEndpoint`.
-7. Stream response data under separate wire-byte and decompressed-byte caps. Cancel the read and close/release the connection on limit, timeout or request cancellation.
+3. Read the connected stream's `peer_addr()` and require exact equality with the approved `SocketAddr`. On mismatch, drop the stream and fail.
+4. For HTTPS, wrap the already peer-checked stream in rustls using the original hostname for SNI and certificate verification. Reject invalid, wrong-host, expired or untrusted certificates; do not offer a disable-verification option.
+5. Only after peer verification and TLS validation, perform the HTTP/1 or HTTP/2 connection handshake and invoke `send_request`. A negative fixture must prove the deliberately mismatched peer receives **zero HTTP bytes**.
+6. Preserve the original hostname as HTTP `Host`/`:authority`; initially disable pooling in the prototype. Before enabling pooling, prove connections are partitioned by scheme, hostname, port, policy version and approved peer.
+7. Apply bounded DNS/connect/TLS/read/total deadlines and cancellation. Disable automatic redirects; the higher-level validator must authorize each redirect hop and supply a fresh `AuthorizedEndpoint`.
+8. Stream response data under separate wire-byte and decompressed-byte caps. Cancel the read and close/release the connection on limit, timeout or request cancellation.
+
+This is a prototype shape, not a production client selection. Confirm exact Hyper 1.6 APIs, HTTP/1 and HTTP/2 handshake behavior, and bytes-on-wire ordering from the pinned source before coding. If the low-level APIs cannot guarantee validation-before-write while preserving mandatory Reqwest compatibility, stop and return for architecture review rather than silently replacing the required HTTP stack.
 
 The fetch service belongs in a future API/worker composition boundary, not `apps/runtime`: generated apps connect to the original site and must not receive a privileged Nexora fetch capability. Public URL submission and server-side fetching remain disabled until that boundary, abuse controls, authentication/ownership, redacted logging and worker network policy exist.
 

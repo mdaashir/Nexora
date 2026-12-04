@@ -12,6 +12,24 @@ This matrix records evidence, not product support promises. A platform is not ma
 | macOS, intended macOS worker | No macOS host, Xcode, `xcodebuild`, codesigning, or notarization test has been run in this project. | Build and sign only on an authorized macOS host. Verify the exact target architecture, minimum OS, `.app`/`.dmg`, Developer ID signing, hardened runtime, notarization and install/launch smoke. No macOS support claim. |
 | iOS, intended macOS/Xcode worker | No Xcode/iOS SDK, provisioning, signing, device, IPA, or TestFlight/App Store workflow has been tested. | Unverified and distribution-constrained. A native `.ipa` requires a valid signing/provisioning profile and an authorized distribution route. App Store, TestFlight, ad hoc, enterprise and regional alternatives have different eligibility and review. There is no general arbitrary-IPA install path. Any browser/Home Screen fallback is a separate, clearly labeled feature and is not a Nexora native app. |
 
+## Apple build, signing, and distribution prerequisites
+
+These are planning prerequisites from Apple documentation, not verified Nexora build steps. No Xcode project, Apple signing identity, provisioning profile, macOS notarization, iOS package, or Apple-device smoke test has been run.
+
+### macOS
+
+- Build on an authorized macOS host with a compatible Xcode/Command Line Tools installation; record the Xcode version, macOS deployment target, architecture and produced `.app`/`.dmg`.
+- Local development signing, Developer ID distribution signing, and Mac App Store signing are distinct. Ordinary direct distribution requires an appropriately authorized Developer ID identity, hardened-runtime configuration, notarization submission, and staple/assessment checks where applicable. A local unsigned development artifact is not a trusted public installer.
+- Keep signing identities and notarization credentials in an approved protected signing environment; do not upload them to the hosted form, source tree, or untrusted build workers.
+- Sources: [Apple Developer ID certificates](https://developer.apple.com/help/account/manage-certificates/create-a-developer-id-certificate/), [Apple notarization guidance](https://developer.apple.com/documentation/security/notarizing_macos_software_before_distribution).
+
+### iOS
+
+- Build on an authorized macOS/Xcode host with the matching iOS SDK. Device testing requires a compatible physical device and development provisioning; distribution profiles and entitlements depend on the selected Apple distribution method.
+- App Store Connect/TestFlight, ad hoc, enterprise, and regional alternative distribution have distinct enrollment, signing, eligibility, review, and installation rules. A signed `.ipa` is not universally installable; do not claim arbitrary sideloading. Do not collect raw Apple credentials through a public form.
+- A Safari Home Screen web app is a browser fallback, not a branded Nexora native app or an `.ipa`; document it separately and only claim tested site/device behavior.
+- Sources: [Apple development provisioning profiles](https://developer.apple.com/help/account/manage-profiles/create-a-development-provisioning-profile/), [App Store provisioning profiles](https://developer.apple.com/help/account/manage-profiles/create-an-app-store-provisioning-profile/), [TestFlight overview](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/).
+
 ## Required build and release prerequisites
 
 - Record OS version, target triple, architecture, SDK/toolchain versions, package format, signing state and artifact SHA-256 for every run.

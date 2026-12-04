@@ -43,6 +43,12 @@ For DNS names, query both A and AAAA through an injected resolver, apply bounded
 
 Workers must enforce a default-deny egress policy independently of application checks: deny loopback, RFC1918, IPv6 unique-local, link-local, metadata, host/service subnets and other non-public ranges for IPv4/IPv6; allow only explicitly required DNS and destination egress through a documented boundary. Revalidate the policy against actual worker routing, NAT, proxy, IPv6 and DNS setup. No deployment/network policy currently exists; do not claim this defense in depth is present.
 
+## Connector peer-verification gate
+
+Reqwest 0.12.28's public `ClientBuilder::connector_layer` wraps its sealed private connector request/connection types. The prototype verifies `Response::remote_addr()` only after a response is received. That is useful diagnostic evidence but is too late to enforce the required rule: reject an actual peer-address mismatch before sending HTTP request bytes. Do not treat the custom DNS resolver, `remote_addr()`, or a generic Tower layer as this enforcement.
+
+Before a production fetch service is approved, either prove an explicitly reviewed connector integration can compare the selected authorized `SocketAddr` to the connected socket peer before the HTTP client writes request data, or select a reviewed lower-level connector architecture that owns that sequence. Add a loopback negative test where the connector reaches a deliberately mismatched peer and the fixture proves it received zero HTTP bytes. This design decision must preserve the approved 80/443-only policy, original-host TLS verification and HTTP authority, no-proxy route, deadlines, and cancellation. No such production connector exists in this repository yet; public fetching remains disabled.
+
 ## Resource and data policy
 
 Create typed startup-validated configuration for DNS timeout/answer cap, connection/TLS timeout, per-read idle timeout, total request deadline, redirect cap, compressed wire-byte cap, decoded-byte cap, concurrency/backpressure and cancellation. Each page/icon/manifest fetch has an independent bounded budget; decompression must not evade the decoded-byte limit. Avoid unbounded buffering and redirects. Redact credentials and sensitive query values in structured logs; do not persist fetched HTML or secrets by default. Do not execute JavaScript. Use ordinary certificate verification and platform roots; no “accept invalid certs” switch is allowed.

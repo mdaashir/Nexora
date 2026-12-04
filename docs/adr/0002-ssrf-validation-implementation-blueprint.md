@@ -45,6 +45,8 @@ Workers must enforce a default-deny egress policy independently of application c
 
 ## Connector peer-verification gate
 
+The proposed transport-boundary comparison and its acceptance gates are recorded in [ADR 0004](0004-pinned-connector-boundary.md); it does not authorize a production fetcher.
+
 Reqwest 0.12.28's public `ClientBuilder::connector_layer` wraps its sealed private connector request/connection types. The prototype verifies `Response::remote_addr()` only after a response is received. That is useful diagnostic evidence but is too late to enforce the required rule: reject an actual peer-address mismatch before sending HTTP request bytes. Do not treat the custom DNS resolver, `remote_addr()`, or a generic Tower layer as this enforcement.
 
 Before a production fetch service is approved, either prove an explicitly reviewed connector integration can compare the selected authorized `SocketAddr` to the connected socket peer before the HTTP client writes request data, or select a reviewed lower-level connector architecture that owns that sequence. Add a loopback negative test where the connector reaches a deliberately mismatched peer and the fixture proves it received zero HTTP bytes. This design decision must preserve the approved 80/443-only policy, original-host TLS verification and HTTP authority, no-proxy route, deadlines, and cancellation. No such production connector exists in this repository yet; public fetching remains disabled.

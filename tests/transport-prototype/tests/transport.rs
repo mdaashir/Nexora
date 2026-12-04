@@ -69,6 +69,7 @@ impl reqwest::dns::Resolve for FixedResolver {
 #[cfg(test)]
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 struct Observation {
+    response_bytes_sent: Vec<usize>,
     accepted_local_addrs: Vec<SocketAddr>,
     accepted_client_peers: Vec<SocketAddr>,
     tls_handshakes: Vec<bool>,
@@ -90,8 +91,9 @@ impl Fixture {
     async fn start(
         port: u16,
         tls: Option<Arc<ServerConfig>>,
-        response: &'static [u8],
+        response: Vec<u8>,
         response_delay: Duration,
+        response_chunk_size: usize,
     ) -> Result<Self, String> {
         let listener = TcpListener::bind((FIXTURE_IP, port))
             .await
@@ -125,8 +127,9 @@ impl Fixture {
                     &mut stream,
                     local_addr,
                     client_peer,
-                    response,
+                    &response,
                     response_delay,
+                    response_chunk_size,
                     &observed,
                 )
                 .await;
@@ -135,8 +138,9 @@ impl Fixture {
                     &mut stream,
                     local_addr,
                     client_peer,
-                    response,
+                    &response,
                     response_delay,
+                    response_chunk_size,
                     &observed,
                 )
                 .await;
@@ -176,6 +180,7 @@ async fn respond<S: AsyncReadExt + AsyncWriteExt + Unpin>(
     client_peer: SocketAddr,
     response: &[u8],
     response_delay: Duration,
+    response_chunk_size: usize,
     observation: &Arc<Mutex<Observation>>,
 ) {
     let mut request = Vec::with_capacity(1024);
@@ -220,7 +225,19 @@ async fn respond<S: AsyncReadExt + AsyncWriteExt + Unpin>(
         }
     }
     tokio::time::sleep(response_delay).await;
-    let _ = stream.write_all(response).await;
+    let mut bytes_sent = 0usize;
+    for chunk in response.chunks(response_chunk_size.max(1)) {
+        match stream.write_all(chunk).await {
+            Ok(()) => {
+                bytes_sent = bytes_sent.saturating_add(chunk.len());
+                tokio::task::yield_now().await;
+            }
+            Err(_) => break,
+        }
+    }
+    if let Ok(mut observed) = observation.lock() {
+        observed.response_bytes_sent.push(bytes_sent);
+    }
 }
 
 #[cfg(test)]
@@ -315,7 +332,7 @@ async fn connect_timeout_cancels_delayed_local_resolution_before_socket_connect(
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let fixture = Fixture::start(FIXTURE_PORT, None, b"", Duration::ZERO)
+    let fixture = Fixture::start(FIXTURE_PORT, None, Vec::new(), Duration::ZERO, 1024)
         .await
         .expect("bind loopback fixture");
     let expected_peer = fixture.addr;
@@ -349,10 +366,16 @@ async fn response_timeout_cancels_a_slow_loopback_response() {
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::from_millis(250))
-        .await
-        .expect("bind slow-response loopback fixture");
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec();
+    let fixture = Fixture::start(
+        FIXTURE_PORT,
+        None,
+        response,
+        Duration::from_millis(250),
+        1024,
+    )
+    .await
+    .expect("bind slow-response loopback fixture");
     let expected_peer = fixture.addr;
     let (resolver, resolve_calls) = resolver_for(expected_peer);
     let client = Client::builder()
@@ -377,13 +400,69 @@ async fn response_timeout_cancels_a_slow_loopback_response() {
 
 #[cfg(test)]
 #[tokio::test(flavor = "multi_thread")]
+async fn wire_byte_limit_stops_before_entire_loopback_body_is_sent() {
+    use futures_util::StreamExt;
+
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    const BODY_SIZE: usize = 4096;
+    const CHUNK_SIZE: usize = 64;
+    const RESPONSE_LIMIT: usize = 256;
+
+    let body = vec![b'x'; BODY_SIZE];
+    let mut response =
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {BODY_SIZE}\r\nConnection: close\r\n\r\n")
+            .into_bytes();
+    response.extend_from_slice(&body);
+    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO, CHUNK_SIZE)
+        .await
+        .expect("bind oversized-body loopback fixture");
+    let expected_peer = fixture.addr;
+    let (resolver, resolve_calls) = resolver_for(expected_peer);
+    let client = client_for(resolver, None).expect("build bounded loopback client");
+    let response = client
+        .get(format!("http://{HOST}:{FIXTURE_PORT}/oversized"))
+        .send()
+        .await
+        .expect("request loopback oversized fixture");
+
+    let mut stream = response.bytes_stream();
+    let mut body_bytes = Vec::with_capacity(RESPONSE_LIMIT);
+    let mut exceeded_limit = false;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.expect("read loopback response chunk");
+        if body_bytes.len().saturating_add(chunk.len()) > RESPONSE_LIMIT {
+            exceeded_limit = true;
+            break;
+        }
+        body_bytes.extend_from_slice(&chunk);
+    }
+    drop(stream);
+
+    assert!(
+        exceeded_limit,
+        "fixture response must exceed the test-only wire cap"
+    );
+    assert!(body_bytes.len() <= RESPONSE_LIMIT);
+    assert_eq!(resolve_calls.load(Ordering::SeqCst), 1);
+    let observed = fixture.finish().await.expect("join oversized-body fixture");
+    assert_eq!(observed.local_addrs, vec![expected_peer]);
+    assert_eq!(observed.targets, vec!["/oversized"]);
+    assert_eq!(observed.response_bytes_sent.len(), 1);
+    assert!(observed.response_bytes_sent[0] < BODY_SIZE);
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread")]
 async fn no_proxy_clears_explicit_proxy_configuration() {
     let _guard = TEST_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO)
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec();
+    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO, 1024)
         .await
         .expect("bind loopback-only proxy test fixture");
     let expected_peer = fixture.addr;
@@ -425,8 +504,8 @@ async fn resolver_override_reaches_loopback_peer_and_preserves_http_authority() 
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO)
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec();
+    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO, 1024)
         .await
         .unwrap_or_else(|error| panic!("local fixture setup failed: {error}"));
     let expected_peer = fixture.addr;
@@ -464,8 +543,8 @@ async fn redirect_policy_none_returns_fixture_redirect_without_following() {
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let response = b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO)
+    let response = b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO, 1024)
         .await
         .unwrap_or_else(|error| panic!("local fixture setup failed: {error}"));
     let expected_peer = fixture.addr;
@@ -504,10 +583,16 @@ async fn tls_uses_original_hostname_when_tcp_resolves_to_pinned_loopback() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (server_tls, roots) =
         fixture_tls().unwrap_or_else(|error| panic!("build local TLS fixture: {error}"));
-    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-    let fixture = Fixture::start(TLS_FIXTURE_PORT, Some(server_tls), response, Duration::ZERO)
-        .await
-        .unwrap_or_else(|error| panic!("start local TLS fixture: {error}"));
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec();
+    let fixture = Fixture::start(
+        TLS_FIXTURE_PORT,
+        Some(server_tls),
+        response,
+        Duration::ZERO,
+        1024,
+    )
+    .await
+    .unwrap_or_else(|error| panic!("start local TLS fixture: {error}"));
     let expected_peer = fixture.addr;
     let (resolver, resolve_calls) = resolver_for(expected_peer);
     let client = client_for(resolver, Some(roots)).expect("build pinned TLS client");
@@ -550,8 +635,9 @@ async fn tls_rejects_certificate_for_wrong_hostname_before_http_request() {
     let fixture = Fixture::start(
         TLS_FIXTURE_PORT,
         Some(server),
-        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
         Duration::ZERO,
+        1024,
     )
     .await
     .expect("bind wrong-host TLS fixture");
@@ -595,8 +681,9 @@ async fn tls_rejects_certificate_from_untrusted_local_authority_before_http_requ
     let fixture = Fixture::start(
         TLS_FIXTURE_PORT,
         Some(server),
-        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
         Duration::ZERO,
+        1024,
     )
     .await
     .expect("bind untrusted-certificate TLS fixture");

@@ -36,11 +36,11 @@ The upstream tests should use deterministic loopback fixtures and avoid public d
 
 ## Source review result
 
-A bounded crates.io lookup identified stable Reqwest 0.13.5 (MSRV 1.85, compatible with this workspace's Rust 1.92). Source inspection of both 0.12.28 and 0.13.5 shows `ClientBuilder::connector_layer` remains bounded by Reqwest-private boxed service, `Unnameable` request and `Conn` response types; the URI and underlying connection fields remain private. `Response::remote_addr()` remains post-response. No supported pre-send peer-verification hook was found in 0.13.5. This is a source/API review, not a runtime test; do not infer that a minor-version upgrade solves peer enforcement.
+A bounded crates.io lookup identified stable Reqwest 0.13.5 (MSRV 1.85, compatible with this workspace's Rust 1.92). Source inspection of both 0.12.28 and 0.13.5 shows `ClientBuilder::connector_layer` remains bounded by Reqwest-private boxed service, `Unnameable` request and `Conn` response types; the URI and underlying connection fields remain private. `Response::remote_addr()` remains post-response. No supported pre-send peer-verification hook was found in 0.13.5. A bounded search of the official Reqwest repository's recent commits and issues found no matching public hook/discussion; that search is not exhaustive and no upstream issue was filed. This is a source/API review, not a runtime test; do not infer that a minor-version upgrade solves peer enforcement.
 
 ## Nexora decision until resolved
 
-This proposal does not submit an issue, alter the mandatory stack, add a fork, or authorize production fetching. Continue treating `FetchPolicy` outcomes as non-authorizing. Public URL fetching remains disabled until a supported implementation passes the full ADR 0002 matrix and a separately verified default-deny worker egress gate. If Reqwest maintainers decline or cannot provide the hook, request an explicit author decision before proposing Hyper or a maintained fork as a stack deviation.
+This proposal does not submit an issue, alter the mandatory stack, add a fork, or authorize production fetching. Continue treating `FetchPolicy` outcomes as non-authorizing. Public URL fetching remains disabled until a supported implementation passes the full ADR 0002 matrix and a separately verified default-deny worker egress gate. The next action requires an author decision: submit this API proposal upstream, or authorize a separate architecture review of a stack deviation. Do not begin either path implicitly.
 
 ## References
 

@@ -46,6 +46,7 @@ static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 struct FixedResolver {
     answers: Vec<SocketAddr>,
     calls: Arc<AtomicUsize>,
+    delay: Duration,
 }
 
 #[cfg(test)]
@@ -57,9 +58,11 @@ impl reqwest::dns::Resolve for FixedResolver {
         } else {
             Vec::new()
         };
-        Box::pin(std::future::ready(Ok(
-            Box::new(answers.into_iter()) as reqwest::dns::Addrs
-        )))
+        let delay = self.delay;
+        Box::pin(async move {
+            tokio::time::sleep(delay).await;
+            Ok(Box::new(answers.into_iter()) as reqwest::dns::Addrs)
+        })
     }
 }
 
@@ -227,6 +230,23 @@ fn resolver_for(addr: SocketAddr) -> (Arc<dyn reqwest::dns::Resolve>, Arc<Atomic
         Arc::new(FixedResolver {
             answers: vec![addr],
             calls: Arc::clone(&calls),
+            delay: Duration::ZERO,
+        }),
+        calls,
+    )
+}
+
+#[cfg(test)]
+fn delayed_resolver_for(
+    addr: SocketAddr,
+    delay: Duration,
+) -> (Arc<dyn reqwest::dns::Resolve>, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    (
+        Arc::new(FixedResolver {
+            answers: vec![addr],
+            calls: Arc::clone(&calls),
+            delay,
         }),
         calls,
     )
@@ -286,6 +306,40 @@ fn trust_certificates(certs: impl IntoIterator<Item = CertificateDer<'static>>) 
         roots.add(certificate).expect("add local test root");
     }
     roots
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_timeout_cancels_delayed_local_resolution_before_socket_connect() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let fixture = Fixture::start(FIXTURE_PORT, None, b"", Duration::ZERO)
+        .await
+        .expect("bind loopback fixture");
+    let expected_peer = fixture.addr;
+    let (resolver, calls) = delayed_resolver_for(expected_peer, Duration::from_millis(200));
+    let client = Client::builder()
+        .dns_resolver2(resolver)
+        .no_proxy()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_millis(30))
+        .timeout(Duration::from_secs(1))
+        .build()
+        .expect("build client with bounded DNS/connect timeout");
+    let result = client
+        .get(format!("http://{HOST}:{FIXTURE_PORT}/delayed-dns"))
+        .send()
+        .await;
+    assert!(result.is_err(), "delayed DNS resolution must time out");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let observation = fixture
+        .observation()
+        .expect("read empty fixture observation");
+    assert!(observation.accepted_local_addrs.is_empty());
+    assert!(observation.targets.is_empty());
+    drop(fixture);
 }
 
 #[cfg(test)]

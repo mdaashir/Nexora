@@ -58,6 +58,10 @@ Before selecting Hyper or any alternative, a standalone test-only package must p
 
 Run these tests with external network disabled. Record toolchain, dependency versions, exact commands and fixture observations. A passing test-only adapter is not a production fetch service and does not prove deployed worker egress.
 
+## Reqwest-compatible option
+
+A concrete upstream API contract is proposed in [ADR 0005](0005-reqwest-pre-send-peer-hook-proposal.md). It has not been submitted to Reqwest or implemented; do not treat it as available in Reqwest 0.12.28.
+
 ## Security and release gates
 
 This ADR does not supersede ADR 0002. Production fetching still requires a reviewed IANA address-policy freshness process, standards review, bounded resolver behavior, the full deterministic SSRF suite, request/authentication/abuse policy, redacted logs, startup-validated budgets, and an independently enforced default-deny worker egress policy. Test the actual deployment's routing, NAT, IPv4/IPv6, proxy and DNS behavior. Do not enable public fetching until every gate passes and is separately approved.

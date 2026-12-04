@@ -40,7 +40,7 @@ A bounded crates.io lookup identified stable Reqwest 0.13.5 (MSRV 1.85, compatib
 
 ## Nexora decision until resolved
 
-This proposal does not submit an issue, alter the mandatory stack, add a fork, or authorize production fetching. Continue treating `FetchPolicy` outcomes as non-authorizing. Public URL fetching remains disabled until a supported implementation passes the full ADR 0002 matrix and a separately verified default-deny worker egress gate. The next action requires an author decision: submit this API proposal upstream, or authorize a separate architecture review of a stack deviation. Do not begin either path implicitly.
+The author authorized submitting this request upstream; it was filed as [Reqwest issue #3158](https://github.com/seanmonstar/reqwest/issues/3158). This does not change the mandatory stack, add a fork, or authorize production fetching. Continue treating `FetchPolicy` outcomes as non-authorizing. Public URL fetching remains disabled until Reqwest exposes a supported hook, a loopback prototype proves the negative peer-mismatch case before request bytes, the full ADR 0002 matrix passes, and a default-deny worker egress gate is separately verified. If upstream declines or cannot provide the hook, seek an explicit author decision before considering a maintained fork or stack deviation.
 
 ## References
 

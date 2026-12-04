@@ -1,7 +1,7 @@
 # Proposal: public pre-send peer-verification hook for Reqwest
 
 - **Status:** Proposed upstream API request; not submitted upstream and not implemented locally.
-- **Date:** 2026-12-04
+- **Date:** 2026-12-04 (reviewed against Reqwest 0.12.28 and 0.13.5 source)
 - **Related:** [ADR 0002 connector peer-verification gate](0002-ssrf-validation-implementation-blueprint.md#connector-peer-verification-gate), [ADR 0004 connector boundary](0004-pinned-connector-boundary.md).
 
 ## Problem
@@ -33,6 +33,10 @@ Reqwest maintainers should choose the least disruptive API shape: for example, a
 - Timeout and cancellation close the stream without leaking tasks or reusing an unvalidated connection.
 
 The upstream tests should use deterministic loopback fixtures and avoid public destinations. API acceptance is not evidence that Nexora's worker egress policy is enforced.
+
+## Source review result
+
+A bounded crates.io lookup identified stable Reqwest 0.13.5 (MSRV 1.85, compatible with this workspace's Rust 1.92). Source inspection of both 0.12.28 and 0.13.5 shows `ClientBuilder::connector_layer` remains bounded by Reqwest-private boxed service, `Unnameable` request and `Conn` response types; the URI and underlying connection fields remain private. `Response::remote_addr()` remains post-response. No supported pre-send peer-verification hook was found in 0.13.5. This is a source/API review, not a runtime test; do not infer that a minor-version upgrade solves peer enforcement.
 
 ## Nexora decision until resolved
 

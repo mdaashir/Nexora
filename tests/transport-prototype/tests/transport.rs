@@ -88,6 +88,7 @@ impl Fixture {
         port: u16,
         tls: Option<Arc<ServerConfig>>,
         response: &'static [u8],
+        response_delay: Duration,
     ) -> Result<Self, String> {
         let listener = TcpListener::bind((FIXTURE_IP, port))
             .await
@@ -117,9 +118,25 @@ impl Fixture {
                 let Ok(mut stream) = stream else {
                     return;
                 };
-                respond(&mut stream, local_addr, client_peer, response, &observed).await;
+                respond(
+                    &mut stream,
+                    local_addr,
+                    client_peer,
+                    response,
+                    response_delay,
+                    &observed,
+                )
+                .await;
             } else {
-                respond(&mut stream, local_addr, client_peer, response, &observed).await;
+                respond(
+                    &mut stream,
+                    local_addr,
+                    client_peer,
+                    response,
+                    response_delay,
+                    &observed,
+                )
+                .await;
             }
         });
         Ok(Self {
@@ -155,6 +172,7 @@ async fn respond<S: AsyncReadExt + AsyncWriteExt + Unpin>(
     local_addr: SocketAddr,
     client_peer: SocketAddr,
     response: &[u8],
+    response_delay: Duration,
     observation: &Arc<Mutex<Observation>>,
 ) {
     let mut request = Vec::with_capacity(1024);
@@ -198,6 +216,7 @@ async fn respond<S: AsyncReadExt + AsyncWriteExt + Unpin>(
             observed.targets.push(target);
         }
     }
+    tokio::time::sleep(response_delay).await;
     let _ = stream.write_all(response).await;
 }
 
@@ -271,13 +290,46 @@ fn trust_certificates(certs: impl IntoIterator<Item = CertificateDer<'static>>) 
 
 #[cfg(test)]
 #[tokio::test(flavor = "multi_thread")]
+async fn response_timeout_cancels_a_slow_loopback_response() {
+    let _guard = TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::from_millis(250))
+        .await
+        .expect("bind slow-response loopback fixture");
+    let expected_peer = fixture.addr;
+    let (resolver, resolve_calls) = resolver_for(expected_peer);
+    let client = Client::builder()
+        .dns_resolver2(resolver)
+        .no_proxy()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(1))
+        .timeout(Duration::from_millis(50))
+        .build()
+        .expect("build short-timeout loopback client");
+    let result = client
+        .get(format!("http://{HOST}:{FIXTURE_PORT}/slow"))
+        .send()
+        .await;
+    assert!(result.is_err(), "slow response must exceed total timeout");
+    assert_eq!(resolve_calls.load(Ordering::SeqCst), 1);
+    let observed = fixture.finish().await.expect("join slow fixture");
+    assert_eq!(observed.local_addrs, vec![expected_peer]);
+    assert_eq!(observed.hosts, vec![HOST.to_owned()]);
+    assert_eq!(observed.targets, vec!["/slow"]);
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread")]
 async fn no_proxy_clears_explicit_proxy_configuration() {
     let _guard = TEST_LOCK
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-    let fixture = Fixture::start(FIXTURE_PORT, None, response)
+    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO)
         .await
         .expect("bind loopback-only proxy test fixture");
     let expected_peer = fixture.addr;
@@ -320,7 +372,7 @@ async fn resolver_override_reaches_loopback_peer_and_preserves_http_authority() 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-    let fixture = Fixture::start(FIXTURE_PORT, None, response)
+    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO)
         .await
         .unwrap_or_else(|error| panic!("local fixture setup failed: {error}"));
     let expected_peer = fixture.addr;
@@ -359,7 +411,7 @@ async fn redirect_policy_none_returns_fixture_redirect_without_following() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let response = b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    let fixture = Fixture::start(FIXTURE_PORT, None, response)
+    let fixture = Fixture::start(FIXTURE_PORT, None, response, Duration::ZERO)
         .await
         .unwrap_or_else(|error| panic!("local fixture setup failed: {error}"));
     let expected_peer = fixture.addr;
@@ -399,7 +451,7 @@ async fn tls_uses_original_hostname_when_tcp_resolves_to_pinned_loopback() {
     let (server_tls, roots) =
         fixture_tls().unwrap_or_else(|error| panic!("build local TLS fixture: {error}"));
     let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-    let fixture = Fixture::start(TLS_FIXTURE_PORT, Some(server_tls), response)
+    let fixture = Fixture::start(TLS_FIXTURE_PORT, Some(server_tls), response, Duration::ZERO)
         .await
         .unwrap_or_else(|error| panic!("start local TLS fixture: {error}"));
     let expected_peer = fixture.addr;
@@ -445,6 +497,7 @@ async fn tls_rejects_certificate_for_wrong_hostname_before_http_request() {
         TLS_FIXTURE_PORT,
         Some(server),
         b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        Duration::ZERO,
     )
     .await
     .expect("bind wrong-host TLS fixture");
@@ -489,6 +542,7 @@ async fn tls_rejects_certificate_from_untrusted_local_authority_before_http_requ
         TLS_FIXTURE_PORT,
         Some(server),
         b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        Duration::ZERO,
     )
     .await
     .expect("bind untrusted-certificate TLS fixture");

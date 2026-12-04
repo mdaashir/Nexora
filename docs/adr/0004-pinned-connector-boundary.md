@@ -37,6 +37,12 @@ This is a prototype shape, not a production client selection. Confirm exact Hype
 
 The fetch service belongs in a future API/worker composition boundary, not `apps/runtime`: generated apps connect to the original site and must not receive a privileged Nexora fetch capability. Public URL submission and server-side fetching remain disabled until that boundary, abuse controls, authentication/ownership, redacted logging and worker network policy exist.
 
+## Reqwest 0.12.28 public API feasibility finding
+
+Source inspection of the pinned Reqwest 0.12.28 confirms that `ClientBuilder::connector_layer` exposes a Tower layer but its public layer bounds mention only Reqwest-private `BoxedConnectorService`, `Unnameable` and `Conn` types. The URI wrapper's inner field and the connection wrapper's socket field are private. `Conn` forwards Hyper `Read`/`Write` and provides connection metadata through `Connection::connected()`; it does not expose a supported method for retrieving and validating the concrete peer inside the connector layer before Hyper writes request bytes. `Response::remote_addr()` remains post-response only. Therefore the configured resolver plus public connector layer cannot currently implement ADR 0002's pre-send peer-mismatch rejection in this pinned Reqwest version without private API access or unsafe workarounds. Do not add either workaround.
+
+This is a pinned-source API finding, not a runtime experiment or proof about undocumented future Reqwest releases. Revisit if Reqwest adds a supported pre-send peer-verification hook or the project explicitly approves a maintained fork/stack deviation. Until then, do not enable server-side fetching.
+
 ## Prototype acceptance gates
 
 Before selecting Hyper or any alternative, a standalone test-only package must prove, using loopback-only fixtures and a pinned lockfile:

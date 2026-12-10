@@ -240,6 +240,15 @@ fn is_ip_candidate(address: IpAddr) -> bool {
 }
 
 fn is_ipv4_candidate(address: Ipv4Addr) -> bool {
+    // Other IANA globally reachable service blocks remain candidates by default;
+    // the explicit fail-closed parent ranges below override only their rows.
+    let value = u32::from(address);
+    // IANA marks the parent 192.0.0.0/24 non-global but explicitly marks
+    // .9 and .10 globally reachable. Preserve only those exact exceptions.
+    const GLOBALLY_REACHABLE_EXCEPTIONS: &[u32] = &[0xc000_0009, 0xc000_000a];
+    if GLOBALLY_REACHABLE_EXCEPTIONS.contains(&value) {
+        return true;
+    }
     const NON_GLOBAL: &[(u32, u8)] = &[
         (0x0000_0000, 8),  // 0.0.0.0/8, this network
         (0x0a00_0000, 8),  // 10.0.0.0/8, private
@@ -247,11 +256,9 @@ fn is_ipv4_candidate(address: Ipv4Addr) -> bool {
         (0x7f00_0000, 8),  // 127.0.0.0/8, loopback
         (0xa9fe_0000, 16), // 169.254.0.0/16, link local and metadata
         (0xac10_0000, 12), // 172.16.0.0/12, private
-        (0xc000_0000, 29), // 192.0.0.0/29, IETF service continuity
-        (0xc000_0008, 32), // 192.0.0.8/32, IPv4 dummy address
-        (0xc000_00aa, 31), // 192.0.0.170/31, NAT64/DNS64 discovery
+        (0xc000_0000, 24), // 192.0.0.0/24, non-global except explicit IANA exceptions below
+        (0xc058_6300, 24), // 192.88.99.0/24, reachability unspecified; fail closed
         (0xc000_0200, 24), // 192.0.2.0/24, documentation
-        (0xc058_6302, 32), // 192.88.99.2/32, deprecated relay anycast
         (0xc0a8_0000, 16), // 192.168.0.0/16, private
         (0xc612_0000, 15), // 198.18.0.0/15, benchmarking
         (0xc633_6400, 24), // 198.51.100.0/24, documentation
@@ -284,6 +291,22 @@ fn is_ipv6_candidate(address: Ipv6Addr) -> bool {
     let in_well_known_nat64 = in_ipv6_prefix(value, 0x0064_ff9b_0000_0000_0000_0000_0000_0000, 96);
     if !in_global_unicast && !in_well_known_nat64 {
         return false;
+    }
+    // Manual IANA snapshot checked 2026-12-10: 2001::/23 is non-global;
+    // allow only the listed globally reachable service/anycast exceptions.
+    const GLOBALLY_REACHABLE_2001_EXCEPTIONS: &[(u128, u8)] = &[
+        (0x2001_0001_0000_0000_0000_0000_0000_0001, 128), // PCP anycast
+        (0x2001_0001_0000_0000_0000_0000_0000_0002, 128), // TURN anycast
+        (0x2001_0001_0000_0000_0000_0000_0000_0003, 128), // DNS-SD anycast
+        (0x2001_0003_0000_0000_0000_0000_0000_0000, 32),  // AMT
+        (0x2001_0004_0112_0000_0000_0000_0000_0000, 48),  // AS112-v6
+        (0x2001_0020_0000_0000_0000_0000_0000_0000, 28),  // ORCHIDv2
+        (0x2001_0030_0000_0000_0000_0000_0000_0000, 28),  // Drone Remote ID DETs
+    ];
+    if in_ipv6_prefix(value, 0x2001_0000_0000_0000_0000_0000_0000_0000, 23) {
+        return GLOBALLY_REACHABLE_2001_EXCEPTIONS
+            .iter()
+            .any(|(network, prefix)| in_ipv6_prefix(value, *network, *prefix));
     }
     const NON_GLOBAL: &[(u128, u8)] = &[
         (0x0000_0000_0000_0000_0000_0000_0000_0000, 128), // unspecified
@@ -389,6 +412,12 @@ mod tests {
             "http://172.16.0.1/",
             "http://192.0.0.1/",
             "http://192.0.0.8/",
+            "http://192.0.0.11/",
+            "http://192.0.0.169/",
+            "http://192.0.0.172/",
+            "http://192.88.99.1/",
+            "http://192.88.99.2/",
+            "http://192.88.99.3/",
             "http://192.0.0.170/",
             "http://192.0.0.171/",
             "http://192.0.2.1/",
@@ -434,6 +463,46 @@ mod tests {
                 IpAddr::V4(Ipv4Addr::new(192, 0, 0, 10)),
             ),
             (
+                "https://192.31.196.1/",
+                IpAddr::V4(Ipv4Addr::new(192, 31, 196, 1)),
+            ),
+            (
+                "https://192.52.193.1/",
+                IpAddr::V4(Ipv4Addr::new(192, 52, 193, 1)),
+            ),
+            (
+                "https://192.175.48.1/",
+                IpAddr::V4(Ipv4Addr::new(192, 175, 48, 1)),
+            ),
+            (
+                "https://[2001:1::1]/",
+                IpAddr::V6("2001:1::1".parse().unwrap()),
+            ),
+            (
+                "https://[2001:1::2]/",
+                IpAddr::V6("2001:1::2".parse().unwrap()),
+            ),
+            (
+                "https://[2001:1::3]/",
+                IpAddr::V6("2001:1::3".parse().unwrap()),
+            ),
+            (
+                "https://[2001:3::1]/",
+                IpAddr::V6("2001:3::1".parse().unwrap()),
+            ),
+            (
+                "https://[2001:4:112::1]/",
+                IpAddr::V6("2001:4:112::1".parse().unwrap()),
+            ),
+            (
+                "https://[2001:20::1]/",
+                IpAddr::V6("2001:20::1".parse().unwrap()),
+            ),
+            (
+                "https://[2001:30::1]/",
+                IpAddr::V6("2001:30::1".parse().unwrap()),
+            ),
+            (
                 "https://[64:ff9b::808:808]/",
                 IpAddr::V6("64:ff9b::808:808".parse().unwrap()),
             ),
@@ -470,7 +539,17 @@ mod tests {
     #[test]
     fn fetch_policy_rejects_non_global_ipv6_allocations() {
         let policy = FetchPolicy::new();
-        for input in ["http://[3fff::1]/", "http://[4000::1]/"] {
+        for input in [
+            "http://[3fff::1]/",
+            "http://[4000::1]/",
+            "http://[2001::1]/",       // IANA 2001::/23, no global exception
+            "http://[2001:1::4]/",     // adjacent to assigned anycast exceptions
+            "http://[2001:2::1]/",     // benchmarking
+            "http://[2001:4:111::1]/", // outside AS112-v6 /48
+            "http://[2001:10::1]/",    // reachability unspecified/deprecated
+            "http://[2001:1f::1]/",    // outside ORCHIDv2 /28
+            "http://[2001:40::1]/",    // outside DETs /28
+        ] {
             let url = SubmittedHttpUrl::try_from(input).unwrap();
             assert_eq!(policy.preflight(&url), UrlPreflight::Denied, "{input}");
         }
@@ -522,6 +601,54 @@ mod tests {
         assert_eq!(
             policy.preflight_answers(&hostname, &public_answers),
             DnsAnswerPreflight::ConnectionCandidatesRequired
+        );
+    }
+
+    #[test]
+    fn fetch_policy_dns_answers_apply_2001_registry_exceptions_fail_closed() {
+        let policy = FetchPolicy::new();
+        let hostname = SubmittedHttpUrl::try_from("https://example.test/").unwrap();
+        let global_exceptions = [
+            "2001:1::1".parse().unwrap(),
+            "2001:3::1".parse().unwrap(),
+            "2001:4:112::1".parse().unwrap(),
+            "2001:20::1".parse().unwrap(),
+            "2001:30::1".parse().unwrap(),
+        ];
+        assert_eq!(
+            policy.preflight_answers(&hostname, &global_exceptions),
+            DnsAnswerPreflight::ConnectionCandidatesRequired
+        );
+
+        let mixed = ["2001:1::1".parse().unwrap(), "2001::1".parse().unwrap()];
+        assert_eq!(
+            policy.preflight_answers(&hostname, &mixed),
+            DnsAnswerPreflight::Denied
+        );
+    }
+
+    #[test]
+    fn fetch_policy_dns_answers_apply_iana_2001_exceptions_without_authorizing() {
+        let policy = FetchPolicy::new();
+        let hostname = SubmittedHttpUrl::try_from("https://example.test/").unwrap();
+        let globally_reachable_exceptions = [
+            "2001:1::1".parse().unwrap(),
+            "2001:1::2".parse().unwrap(),
+            "2001:1::3".parse().unwrap(),
+            "2001:3::1".parse().unwrap(),
+            "2001:4:112::1".parse().unwrap(),
+            "2001:20::1".parse().unwrap(),
+            "2001:30::1".parse().unwrap(),
+        ];
+        assert_eq!(
+            policy.preflight_answers(&hostname, &globally_reachable_exceptions),
+            DnsAnswerPreflight::ConnectionCandidatesRequired
+        );
+
+        let mixed = ["2001:1::1".parse().unwrap(), "2001::1".parse().unwrap()];
+        assert_eq!(
+            policy.preflight_answers(&hostname, &mixed),
+            DnsAnswerPreflight::Denied
         );
     }
 

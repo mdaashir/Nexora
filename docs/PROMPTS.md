@@ -8,3 +8,9 @@
 - After PR #1 merged, the author approved a test-only Windows IPC authorization check and required normal PRs rather than drafts.
 - After PR #2 merged, the author approved isolating the fixture-readiness failure and repeating the installed Windows smoke before expanding to another platform.
 - After PR #3 merged, the author approved the Linux proof with temporary Debian provisioning and requested that build, packaging, and desktop verification be reported separately. A disposable distro copy kept the original Debian installation unchanged.
+
+## 2026-12-24 — Build job state machine
+
+- With the SSRF fetch path blocked on a Reqwest API, the author approved work that does not depend on it and delegated the choice and design.
+- Decisions: running stages are a separate type from job states; every worker report carries its attempt number; only signing can be skipped; finished jobs are never reopened, so a user retry is a new job.
+- The author reviews, merges and deletes branches; the agent stops at an open PR.

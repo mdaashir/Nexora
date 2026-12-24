@@ -10,3 +10,32 @@ flowchart LR
 ```
 
 The manifest is compiled into the runtime and checked before the WebView is created. The Tauri config does not instantiate a default WebView. The host defines no app commands or plugins; it does not install the default keyed invoke transport and ships no capabilities. Tauri bookkeeping internals are not themselves an authorization boundary. There is no trusted UI, so the proof does not establish isolation for future multi-WebView controls. See [runtime](RUNTIME.md) and [security](SECURITY.md).
+
+## Build job lifecycle
+
+The domain rules for one target platform's job are implemented; the queue and workers that would drive them are not. See [build engine](BUILD_ENGINE.md).
+
+```mermaid
+stateDiagram-v2
+    state Running {
+        [*] --> Preparing
+        Preparing --> Building
+        Building --> Packaging
+        Packaging --> Signing: signing required
+        Packaging --> Verifying: unsigned job
+        Signing --> Verifying
+    }
+
+    [*] --> Queued
+    Queued --> Running: claim
+    Queued --> Canceled: cancel
+    Running --> Completed: verified and published
+    Running --> Queued: transient failure, attempts remain
+    Running --> Failed: permanent failure or attempts exhausted
+    Running --> Canceled: cancel
+    Completed --> [*]
+    Failed --> [*]
+    Canceled --> [*]
+```
+
+`Completed` is reachable only from `Verifying`.

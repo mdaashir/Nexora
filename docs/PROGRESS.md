@@ -142,7 +142,7 @@ Added [PLATFORMS.md](PLATFORMS.md) guidance based on current Apple certificate, 
 
 ## Build job state machine — 2026-12-24
 
-Branch: `feature/build-job-state-machine`, from `b49cf78` (merged PR #56). The author delegated the choice of this task and its design. `crates/domain/src/job.rs` implements the lifecycle in AGENTS.md rule 6 as pure rules: ordered stages, signing skipped only for unsigned jobs, attempt numbers that reject stale workers, repeated reports as no-ops, bounded retry of transient failures, and cancellation. See [BUILD_ENGINE.md](BUILD_ENGINE.md), including what a queue must still enforce.
+Branch: `feature/build-job-state-machine`, [PR #58](https://github.com/mdaashir/Nexora/pull/58), from `b49cf78` (merged PR #56). The author delegated the choice of this task and its design. `crates/domain/src/job.rs` implements the lifecycle in AGENTS.md rule 6 as pure rules: ordered stages, signing skipped only for unsigned jobs, attempt numbers that reject stale workers, repeated reports as no-ops, bounded retry of transient failures, and cancellation. See [BUILD_ENGINE.md](BUILD_ENGINE.md), including what a queue must still enforce.
 
 On Windows x64 with Rust 1.100.1, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed (27 domain and two Windows IPC tests). There is no queue, database, worker or API, so concurrency, leases and persistence are untested. This is P1 work; the open P0 items (Android, native macOS/iOS verification, public URL fetching, license) are unchanged.
 

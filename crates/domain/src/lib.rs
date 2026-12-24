@@ -1,4 +1,6 @@
-//! Typed inputs for Nexora's controlled runtime proof, independent of Tauri.
+//! Nexora's typed domain rules, independent of Tauri, web servers and storage.
+
+pub mod job;
 
 use serde::Deserialize;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

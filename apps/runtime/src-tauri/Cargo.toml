@@ -22,3 +22,12 @@ tauri-build = "=2.8.0"
 
 [target.'cfg(windows)'.dev-dependencies]
 tauri = { version = "=2.13.0", default-features = false, features = ["test", "dynamic-acl"] }
+
+[features]
+# Opt in to tests that open real windows on an interactive Windows desktop.
+webview2-tests = []
+
+[[test]]
+name = "windows_webview2_ipc"
+harness = false
+required-features = ["webview2-tests"]

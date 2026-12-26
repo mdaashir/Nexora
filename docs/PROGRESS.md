@@ -147,3 +147,11 @@ Branch: `feature/build-job-state-machine`, [PR #58](https://github.com/mdaashir/
 On Windows x64 with Rust 1.100.1, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed (27 domain and two Windows IPC tests). There is no queue, database, worker or API, so concurrency, leases and persistence are untested. This is P1 work; the open P0 items (Android, native macOS/iOS verification, public URL fetching, license) are unchanged.
 
 Next task, after the author merges: not yet approved. A candidate is the typed, versioned build request manifest and its per-target jobs, which also needs no network access.
+
+## Typed build manifest — 2026-12-26
+
+Branch: `feature/build-manifest`, from `8052bc8` (merged PRs #57 and #58). `crates/domain/src/manifest.rs` adds the versioned build manifest listed under P0: validated start URL, application name and identifier, approved template version, eligible targets, and one queued job per target. Android, macOS and iOS are refused with a reason. Icon, permissions, DNS validation, session-bearing URL detection, ownership and idempotency are not implemented. See [BUILD_ENGINE.md](BUILD_ENGINE.md#build-manifest).
+
+On Windows x64 with Rust 1.100.1, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed (37 domain and two Windows IPC tests). No build, packaging or network behavior changed, so no install smoke was run.
+
+Next task, after the author merges: not yet approved.

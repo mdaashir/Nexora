@@ -13,7 +13,7 @@ The manifest is compiled into the runtime and checked before the WebView is crea
 
 ## Build job lifecycle
 
-The domain rules for one target platform's job are implemented; the queue and workers that would drive them are not. See [build engine](BUILD_ENGINE.md).
+A [build manifest](BUILD_ENGINE.md#build-manifest) produces one job per requested target. The domain rules for each job are implemented; the queue and workers that would drive them are not. See [build engine](BUILD_ENGINE.md).
 
 ```mermaid
 stateDiagram-v2

@@ -167,9 +167,10 @@ impl TryFrom<&str> for AppName {
             && raw.trim() == raw
             && !raw.starts_with('.')
             && !raw.ends_with('.')
+            && !is_windows_device_name(raw)
             && !raw
                 .chars()
-                .any(|c| c.is_control() || is_bidi_control(c) || RESERVED_NAME_CHARS.contains(&c));
+                .any(|c| c.is_control() || is_deceptive(c) || RESERVED_NAME_CHARS.contains(&c));
         if acceptable {
             Ok(Self(raw.to_owned()))
         } else {
@@ -178,12 +179,29 @@ impl TryFrom<&str> for AppName {
     }
 }
 
-// Bidirectional controls can make a name display as something else.
-fn is_bidi_control(c: char) -> bool {
+// Characters that reorder, break or hide text without being Unicode "control"
+// characters. Zero-width joiners stay allowed: scripts and emoji need them.
+fn is_deceptive(c: char) -> bool {
     matches!(
         c,
+        // Bidirectional controls.
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        // Line and paragraph separators.
+        | '\u{2028}' | '\u{2029}'
+        // Invisible characters.
+        | '\u{200B}' | '\u{2060}' | '\u{FEFF}'
     )
+}
+
+// Windows reserves these as file names, with or without an extension.
+fn is_windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let stem = stem.to_ascii_lowercase();
+    matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || stem
+            .strip_prefix("com")
+            .or_else(|| stem.strip_prefix("lpt"))
+            .is_some_and(|number| matches!(number.as_bytes(), [b'1'..=b'9']))
 }
 
 /// A reverse-DNS application identifier accepted by all five platforms.
@@ -213,7 +231,11 @@ impl TryFrom<&str> for AppId {
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
                 && !JAVA_RESERVED.contains(&segment)
         };
-        if raw.len() <= MAX_APP_ID_BYTES && raw.contains('.') && raw.split('.').all(valid_segment) {
+        if raw.len() <= MAX_APP_ID_BYTES
+            && raw.contains('.')
+            && !is_windows_device_name(raw)
+            && raw.split('.').all(valid_segment)
+        {
             Ok(Self(raw.to_owned()))
         } else {
             Err(ManifestError::AppId)
@@ -479,6 +501,18 @@ mod tests {
     }
 
     #[test]
+    fn repeated_json_keys_are_rejected() {
+        let valid = wire().to_string();
+        for repeated in [r#""schema_version":"1""#, r#""app_name":"Other""#] {
+            let input = valid.replacen('{', &format!("{{{repeated},"), 1);
+            assert!(
+                BuildManifest::from_json(&input).is_err(),
+                "accepted {repeated}"
+            );
+        }
+    }
+
+    #[test]
     fn every_missing_field_is_rejected() {
         for field in wire().as_object().unwrap().keys() {
             let mut input = wire();
@@ -533,6 +567,9 @@ mod tests {
         for name in [
             "Example",
             "Café 音楽 & News",
+            "Console",
+            "COM10",
+            "👩\u{200D}💻",
             &"a".repeat(MAX_APP_NAME_CHARS),
         ] {
             assert!(AppName::try_from(name).is_ok(), "refused {name}");
@@ -550,6 +587,13 @@ mod tests {
             "line\nbreak",
             "nul\0",
             "evil\u{202E}txt",
+            "line\u{2028}break",
+            "para\u{2029}break",
+            "\u{200B}",
+            "con",
+            "NUL.txt",
+            "Com1",
+            "lpt9",
             &"a".repeat(MAX_APP_NAME_CHARS + 1),
         ] {
             assert!(AppName::try_from(name).is_err(), "accepted {name:?}");
@@ -574,6 +618,7 @@ mod tests {
             "example.2app",
             "example.new",
             "example.éapp",
+            "con.example",
             &too_long,
         ] {
             assert!(AppId::try_from(id).is_err(), "accepted {id:?}");

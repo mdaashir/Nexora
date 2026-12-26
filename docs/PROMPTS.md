@@ -14,3 +14,9 @@
 - With the SSRF fetch path blocked on a Reqwest API, the author approved work that does not depend on it and delegated the choice and design.
 - Decisions: running stages are a separate type from job states; every worker report carries its attempt number; only signing can be skipped; finished jobs are never reopened, so a user retry is a new job.
 - The author reviews, merges and deletes branches; the agent stops at an open PR.
+
+## 2026-12-26 — Typed build manifest
+
+- After PRs #57 and #58 merged, the author asked to proceed with the next task under AGENTS.md.
+- Chosen: the typed build manifest, a P0 item that needs no network access.
+- Decisions: blocked platforms are refused with a reason; the existing fetch policy applies to the start URL; invalid values are rejected rather than repaired; icon and permissions wait until something can validate them; signing is chosen by the caller, not the manifest.

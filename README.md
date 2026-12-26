@@ -15,6 +15,12 @@ cargo test --workspace --locked
 python tests/fixtures/runtime-site/server.py
 ```
 
+To check in a real WebView2 that remote pages cannot run native commands, stop any fixture server first, because the test serves ports 8765 and 8766 itself. It opens two windows briefly:
+
+```powershell
+cargo test -p nexora-runtime --locked --features webview2-tests --test windows_webview2_ipc
+```
+
 With the fixture server still running, use a second terminal to check that it serves the expected page before launching the app:
 
 ```powershell
@@ -52,4 +58,4 @@ On a disposable Linux test system, install the resulting local `.deb` with `apt 
 
 ## Status
 
-See [verification evidence](docs/PROGRESS.md), [architecture](docs/ARCHITECTURE.md), and [security scope](docs/SECURITY.md). Windows has installed-app smoke evidence. The Linux build, package, and desktop smoke are pending verification. Android, macOS, and iOS are not verified. The hosted frontend, API, queue, and packaging service are not implemented. The project name is provisional; the project license has not been selected by the author.
+See [verification evidence](docs/PROGRESS.md), [architecture](docs/ARCHITECTURE.md), and [security scope](docs/SECURITY.md). Windows has installed-app smoke evidence. Linux package install and a virtual-X11 smoke passed on Ubuntu 24.04; native desktop use is not verified. Android, macOS, and iOS are not verified. The hosted frontend, API, queue, and packaging service are not implemented. The project name is provisional; the project license has not been selected by the author.

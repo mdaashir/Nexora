@@ -26,9 +26,31 @@ Required deterministic tests before enabling fetches: scheme and credential reje
 
 ## Windows P0 trust boundary
 
-The template and bundled manifest are trusted build inputs. The website and its navigation requests are untrusted. Create only a remote WebView, register no app commands or plugins, ship no capability definitions, and omit the default keyed Tauri invoke transport. Tauri and WebView2 still provide internal plumbing, so a JavaScript presence check is only a regression indicator, not proof of backend authorization or a sandbox. Reject new windows and cross-origin top-level navigations at the native boundary. Do not use the top-level navigation policy as a subresource filter, authentication guarantee, or network sandbox. WebView2 may issue GET requests before [navigation cancellation](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2navigationstartingeventargs.cancel) takes effect; this was observed for both a link and a redirect during the Windows smoke test. A future trusted controls WebView requires its own explicit origin and label scope, and fresh boundary tests.
+The template and bundled manifest are trusted build inputs. The website and its navigation requests are untrusted. Create only a remote WebView, register no app commands or plugins, ship no capability definitions, and omit the default keyed Tauri invoke transport. Tauri and WebView2 still provide internal plumbing, so a JavaScript presence check is only a regression indicator, not proof of backend authorization or a sandbox. Authorization is checked separately, [in a real WebView2](#real-webview2-ipc-boundary-test). Reject new windows and cross-origin top-level navigations at the native boundary. Do not use the top-level navigation policy as a subresource filter, authentication guarantee, or network sandbox. WebView2 may issue GET requests before [navigation cancellation](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2navigationstartingeventargs.cancel) takes effect; this was observed for both a link and a redirect during the Windows smoke test. A future trusted controls WebView requires its own explicit origin and label scope, and fresh boundary tests.
 
 The Windows IPC regression uses Tauri's mock runtime to verify command authorization with the shipped capability context and a separate local-only positive control. It does not test which source URL a real WebView2 frame supplies to Tauri. Test-only capability data lives outside the application's capability directory and is not added to release builds.
+
+### Real WebView2 IPC boundary test
+
+`windows_webview2_ipc.rs` opens the shipped website window settings (`src/website.rs`) in a real WebView2 and calls the native `set_title` command over both Tauri transports: the `ipc.localhost` custom protocol and `postMessage`. The pages are given the real invoke key, as if it had leaked. A trusted local window is granted the permission and must succeed over both transports first. Run it on an interactive Windows desktop, with ports 8765 and 8766 free:
+
+```powershell
+cargo test -p nexora-runtime --locked --features webview2-tests --test windows_webview2_ipc
+```
+
+Observed on 2026-12-27 (Windows 11 26H1 build 28020.3805, WebView2 160.0.4443.35, Tauri 2.13.0), three consecutive runs:
+
+| Caller | `fetch` | `postMessage` |
+|---|---|---|
+| Trusted local window (control) | Ran | Ran |
+| Website main frame | Refused by the ACL | Refused by the ACL |
+| Same-origin subframe | Refused by the ACL | No reply, no effect |
+| Cross-origin subframe (`127.0.0.1:8766`) | Refused by the ACL | No reply, no effect |
+| Sandboxed subframe (opaque origin) | Refused: `Origin` is not a URL | No reply, no effect |
+
+No remote caller changed a window title. When the website was deliberately granted the permission, the test failed and listed the main-frame and `fetch` breaches, so a subframe's `fetch` does reach native code and the ACL is what stops it. A control message shows that a reply to a subframe's message would have been observed.
+
+Limits: one command, one engine version, a debug build with Tauri's `test` and `dynamic-acl` features, and no installed package. `data:` and `blob:` frames and popups were not attempted. By source reading, the invoke key is only injected by the script that `invoke_system("")` replaces, so shipped pages have no key; the test does not verify this. Tauri 2.13.0 exempts `plugin:__TAURI_CHANNEL__|fetch` from the ACL; it reads only data queued for the calling webview, which matters if a future window mixes trusted and remote content.
 
 The fixed loopback HTTP origin is only for the development fixture. It must not enter a public URL validator or a distributed app. A future validator must deny non-public destinations, check every resolved endpoint and redirect, connect only to checked addresses while preserving TLS identity, enforce egress restrictions, and bound requests. This increment adds no server-side fetching.
 

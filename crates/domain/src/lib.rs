@@ -1,6 +1,7 @@
 //! Nexora's typed domain rules, independent of Tauri, web servers and storage.
 
 pub mod job;
+pub mod manifest;
 
 use serde::Deserialize;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

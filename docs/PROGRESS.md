@@ -170,6 +170,8 @@ Branch: `ci/pull-request-checks`, from `9cfbb26` (merged PR #60). `.github/workf
 
 Before opening the pull request, on Windows 11 build 28020.3805: the unsigned NSIS installer was rebuilt with the pinned CLI (SHA-256 `E65920606E1B85EE9F567D0C5B94A4CFF25E36D3EBE58EF1F45EC7F0E4D13D73`), and the workflow's install script installed and uninstalled it, leaving only the uninstaller file and no registry entry. The workflow itself and `cargo audit` were not run locally; their results are the pull request's checks.
 
+The first run ([52049424719](https://github.com/mdaashir/Nexora/actions/runs/52049424719), head `c616ec8`) passed `linux` and `windows` and failed `dependencies`: RUSTSEC-2026-0649, 0650 and 0659 against `serde_json` 1.0.154. The shipped runtime had the `raw_value` feature involved in the first two on; whether a remote page could reach them was not tested. `serde_json` is now 1.0.157, and the yanked `serde` 1.0.229 and `pin-project-lite` 0.2.18 are 1.0.230 and 0.2.19. Locally, format, both Clippy runs and the workspace tests (37 domain, 2 Windows IPC) passed; the real-WebView2 test was not rerun because another process held port 8765. `cargo audit` still warns that `chrono`, a transitive dependency, is unmaintained. The standalone transport prototype's lockfile keeps the old `serde_json` and `serde`.
+
 Open for the author: branch protection on `main`, and whether fork pull requests should need approval from all external contributors.
 
 Next task, after the author merges: not yet approved.

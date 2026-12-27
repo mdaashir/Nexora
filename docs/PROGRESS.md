@@ -163,3 +163,13 @@ Branch: `test/windows-webview2-ipc-boundary`, [PR #60](https://github.com/mdaash
 On Windows 11 26H1 build 28020.3805, WebView2 160.0.4443.35, Rust 1.100.1: the boundary test passed three times; `cargo fmt --all -- --check`, locked workspace Clippy with `-D warnings` (with and without `webview2-tests`), and `cargo test --workspace --locked` (37 domain and two Windows IPC tests) passed; the release build launched and loaded the fixture home and frame. The NSIS installer was not rebuilt. `main.rs` also serves Linux, which was not compiled locally.
 
 Next task, after the author merges: not yet approved.
+
+## Pull request checks — 2026-12-27
+
+Branch: `ci/pull-request-checks`, from `9cfbb26` (merged PR #60). `.github/workflows/ci.yml` runs Linux, Windows and dependency checks on pull requests and on `main`; see [DEVOPS.md](DEVOPS.md#pull-request-checks) for what each job covers and does not.
+
+Before opening the pull request, on Windows 11 build 28020.3805: the unsigned NSIS installer was rebuilt with the pinned CLI (SHA-256 `E65920606E1B85EE9F567D0C5B94A4CFF25E36D3EBE58EF1F45EC7F0E4D13D73`), and the workflow's install script installed and uninstalled it, leaving only the uninstaller file and no registry entry. The workflow itself and `cargo audit` were not run locally; their results are the pull request's checks.
+
+Open for the author: branch protection on `main`, and whether fork pull requests should need approval from all external contributors.
+
+Next task, after the author merges: not yet approved.

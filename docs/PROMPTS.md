@@ -26,3 +26,9 @@
 - After PR #59 merged, the author asked to proceed with the next task under AGENTS.md.
 - Chosen: the open P0 check of native IPC authorization in a real WebView2, ahead of further P1 domain work.
 - Decisions: give remote pages the real invoke key; require a trusted positive control; share the window settings with the app; keep the GUI test opt-in; confirm the test fails when the permission is granted.
+
+## 2026-12-27 — Pull request checks
+
+- After PR #60 merged, the author asked to proceed with the next task under AGENTS.md.
+- Chosen: automatic checks on pull requests, because nothing ran on a PR and the remaining P0 platform items need missing hardware or SDKs.
+- Decisions: reuse the Linux package workflow; run the real-WebView2 test and installer check on Windows; add an advisory audit; keep secrets and write access out; describe the fork condition as a convenience, not a boundary.

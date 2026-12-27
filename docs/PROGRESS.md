@@ -155,3 +155,11 @@ Branch: `feature/build-manifest`, [PR #59](https://github.com/mdaashir/Nexora/pu
 On Windows x64 with Rust 1.100.1, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed (37 domain and two Windows IPC tests). No build, packaging or network behavior changed, so no install smoke was run.
 
 Next task, after the author merges: not yet approved.
+
+## Real WebView2 IPC boundary test — 2026-12-27
+
+Branch: `test/windows-webview2-ipc-boundary`, [PR #60](https://github.com/mdaashir/Nexora/pull/60), from `54b7187` (merged PR #59). Closes the P0 question left open on 2026-11-30: what a real WebView2 frame can do against Tauri IPC. The website window settings moved to `src/website.rs`, shared by the app and the new opt-in test. Results and limits are in [SECURITY.md](SECURITY.md#real-webview2-ipc-boundary-test): no remote caller ran a native command, and the test failed when the permission was deliberately granted to the website.
+
+On Windows 11 26H1 build 28020.3805, WebView2 160.0.4443.35, Rust 1.100.1: the boundary test passed three times; `cargo fmt --all -- --check`, locked workspace Clippy with `-D warnings` (with and without `webview2-tests`), and `cargo test --workspace --locked` (37 domain and two Windows IPC tests) passed; the release build launched and loaded the fixture home and frame. The NSIS installer was not rebuilt. `main.rs` also serves Linux, which was not compiled locally.
+
+Next task, after the author merges: not yet approved.

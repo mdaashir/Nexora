@@ -20,3 +20,9 @@
 - After PRs #57 and #58 merged, the author asked to proceed with the next task under AGENTS.md.
 - Chosen: the typed build manifest, a P0 item that needs no network access.
 - Decisions: blocked platforms are refused with a reason; the existing fetch policy applies to the start URL; invalid values are rejected rather than repaired; icon and permissions wait until something can validate them; signing is chosen by the caller, not the manifest.
+
+## 2026-12-27 — Real WebView2 IPC boundary
+
+- After PR #59 merged, the author asked to proceed with the next task under AGENTS.md.
+- Chosen: the open P0 check of native IPC authorization in a real WebView2, ahead of further P1 domain work.
+- Decisions: give remote pages the real invoke key; require a trusted positive control; share the window settings with the app; keep the GUI test opt-in; confirm the test fails when the permission is granted.

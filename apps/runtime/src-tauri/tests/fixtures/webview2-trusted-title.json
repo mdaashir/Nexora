@@ -1,0 +1,7 @@
+{
+  "identifier": "webview2-trusted-title-control",
+  "description": "Test-only positive control for the real-WebView2 IPC boundary test",
+  "local": true,
+  "webviews": ["trusted-controls"],
+  "permissions": ["core:window:allow-set-title"]
+}

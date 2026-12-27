@@ -58,4 +58,6 @@ On a disposable Linux test system, install the resulting local `.deb` with `apt 
 
 ## Status
 
+Pull requests from branches in this repository run these checks on Linux and Windows; see [pull request checks](docs/DEVOPS.md#pull-request-checks).
+
 See [verification evidence](docs/PROGRESS.md), [architecture](docs/ARCHITECTURE.md), and [security scope](docs/SECURITY.md). Windows has installed-app smoke evidence. Linux package install and a virtual-X11 smoke passed on Ubuntu 24.04; native desktop use is not verified. Android, macOS, and iOS are not verified. The hosted frontend, API, queue, and packaging service are not implemented. The project name is provisional; the project license has not been selected by the author.

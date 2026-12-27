@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# No job here receives secrets or a writable token.
+permissions:
+  contents: read
+
+concurrency:
+  # Each push to main gets its own group, so a later merge cannot drop its run.
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The fork condition only avoids accidental runs. A fork can edit this file, so
+# it is not a security boundary. See docs/DEVOPS.md.
+jobs:
+  linux:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/linux-deb-verification.yml
+    with:
+      graphical_smoke: true
+
+  windows:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.100.1
+          components: clippy
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.16.0'
+          package-manager-cache: false
+
+      # One command per step: PowerShell would report only the last exit code.
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Clippy with the WebView2 test
+        run: cargo clippy --workspace --all-targets --locked --features nexora-runtime/webview2-tests -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Test the IPC boundary in a real WebView2
+        run: cargo test -p nexora-runtime --locked --features webview2-tests --test windows_webview2_ipc -- --nocapture
+
+      - name: Build unsigned x64 NSIS installer
+        working-directory: apps/runtime/src-tauri
+        run: >-
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --no-sign --bundles nsis
+          --target x86_64-pc-windows-msvc -- --locked
+
+      - name: Install and uninstall the package
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          if ($installers.Count -ne 1) { throw "Expected one installer; found $($installers.Count)" }
+          $installer = $installers[0]
+          $checksum = (Get-FileHash $installer -Algorithm SHA256).Hash
+          '### Unsigned Windows x64 installer', '```text', $installer.Name, "SHA-256 $checksum", '```' |
+            Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+          # NSIS takes /D last and unquoted; the runner's temporary path has no spaces.
+          $directory = Join-Path $env:RUNNER_TEMP 'nexora-install'
+          $app = Join-Path $directory 'nexora-runtime.exe'
+          $setup = Start-Process $installer.FullName -ArgumentList '/S', "/D=$directory" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
+          if (-not (Test-Path $app)) { throw "Installer did not create $app" }
+
+          # _?= keeps the uninstaller in place so that -Wait covers the removal.
+          $removal = Start-Process (Join-Path $directory 'uninstall.exe') -ArgumentList '/S', "_?=$directory" -Wait -PassThru
+          if ($removal.ExitCode -ne 0) { throw "Uninstaller exited with $($removal.ExitCode)" }
+          if (Test-Path $app) { throw "Uninstaller left $app" }
+          'Package install and uninstall passed.' | Add-Content $env:GITHUB_STEP_SUMMARY
+
+  dependencies:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.100.1
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+
+      - name: Check Cargo.lock against the RustSec advisories
+        run: cargo audit
